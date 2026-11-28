@@ -17,17 +17,17 @@ the same layouts and text roles they use, not by copying their fonts or sizes.
 
 ## Use the deck's layouts and text roles first
 
-A layout places the boxes and the theme styles them, so slides built from
-them follow every later design change. Put `data-layout="standard"`, `"title"`
-or one of the deck's own on the `<section>` (`style.layouts` in `slide-agent
-context .` lists them and their slots) and `data-layout-slot` (`title`,
-`subtitle`, `body`, `body-2`…, `caption`) on its boxes; write the words and
-leave position and type to DeckWerk. Add a box of your own only when no slot
-fits, with class `role-title`, `role-heading`, `role-body` or `role-caption`
-and no font, size or colour of its own: apply's `warnings` and `themeDrift` in
-`slide-agent validate .` list text that does not follow the theme. To change
-the look, change the theme, not the slide: `slide-agent theme list .`, then
-`slide-agent theme apply . --id <id> --scope deck`.
+A layout places the boxes and the theme styles them. Pick the layout whose
+slots match your content (`style.layouts` in `slide-agent context .`; two
+columns are `body` + `body-2`), put `data-layout="<id>"` on the `<section>`
+and `data-layout-slot` on its boxes. A slot is ONE editable text box: write
+all of that column's text inside it (sub-headings, paragraphs, lists) and
+leave position and type to DeckWerk. Never leave a slot empty beside boxes of
+your own; if none fits, use `data-layout="freeform"`. Caption a picture with
+`<figure><img><figcaption>…</figcaption></figure>`, never in a slot. Margins
+and padding on paragraphs are dropped: text goes first in a column, pictures
+below. A box of your own takes a `role-title`/`-heading`/`-body`/`-caption`
+class and no font, size or colour; `slide-agent validate .` lists what strays.
 
 ## 2. Write your slide as a normal web page
 
@@ -41,7 +41,7 @@ Create `drafts/slide.html` — not in `edit/`, which the editor watches:
     </head><body>
     <section class="slide" data-layout="standard" style="width:1920px;height:1080px;position:relative;overflow:hidden">
       <h1 data-layout-slot="title">…</h1>
-      <div data-layout-slot="body">…</div>
+      <div data-layout-slot="body"><p><b>Finding</b></p><p>…</p><ul><li>…</li></ul></div>
     </section>
     </body></html>
 

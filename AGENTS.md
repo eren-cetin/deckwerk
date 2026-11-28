@@ -186,8 +186,26 @@ on the `<section>` (`data-layout="standard"`, `"title"`, or one of the deck's
 own from `style.layouts` in `context`) and a slot on each box
 (`data-layout-slot="title"`, `body`, `body-2`, `caption`…): the layout places
 the box and the theme styles it, so the slide follows every later design
-change. `slide-agent new [--layout <id>]` writes sections that already carry
-the slots. Content that fits no slot is a box of your own with a role class
+change. Pick the layout whose slots match the content — two columns are
+`body` and `body-2` — and write everything a slot holds inside its one box:
+sub-headings, paragraphs and lists all become that slot's single editable text
+box (a sub-heading arrives as a bold paragraph). A slot left empty beside
+boxes of your own is the structure to avoid; `apply` warns about it and lists
+the layouts that would fit, and `data-layout="freeform"` is the choice when
+none does. `slide-agent new [--layout <id>]` writes sections that already
+carry the slots. A picture with a caption is written as
+`<figure><img …><figcaption>…</figcaption></figure>`: the caption becomes the
+picture's attached caption box — the one the editor adds under a pasted
+picture — in the theme's caption type, kept under the picture as it moves. A
+caption written as a paragraph, or inside a column's slot, is not attached to
+anything. Never push text about with a margin, padding or indent on the
+paragraphs inside a text box: the editor has no control for them, so `apply`
+drops them and says so. When a column holds text and a picture, the text goes
+first in the slot and the picture is placed below it. The gap between
+paragraphs is `data-paragraph-spacing` on the box. A slot's text box is always painted behind the pictures, captions,
+tables and plots of its slide, so those stay easy to select; `apply` also
+warns when a page of your own names no layout, or sets text under a picture
+that is not its `<figcaption>`. Content that fits no slot is a box of your own with a role class
 (`role-title`, `role-heading`, `role-body`, `role-caption`) and no font, size
 or colour set on it. Text that names no role is given one from its tag or
 size, and anything that differs from the role is kept as an override — both

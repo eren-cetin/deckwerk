@@ -25,7 +25,16 @@ the `changes` it reports and check `deleted` is what you intended.
 Build slides from what the deck already has. Put `data-layout` on the
 `<section>` and `data-layout-slot` on its boxes (`slide-agent new --layout
 <id>` writes them; `context` lists the deck's layouts and slots), and write
-only the words: the layout places them and the theme styles them. Add a box of
+only the words: the layout places them and the theme styles them. Choose the
+layout whose slots match the content (two columns are `body` and `body-2`) and
+put all of a slot's text inside its one box — sub-headings, paragraphs and
+lists become a single editable text box. Never leave a slot empty beside boxes
+of your own; use `data-layout="freeform"` when no layout fits. A captioned
+picture is `<figure><img><figcaption>…</figcaption></figure>`, which gives the
+picture its attached caption box in the theme's caption type. Never set a
+margin or padding on the paragraphs inside a text box: they are dropped on
+apply. In a column that holds text and a picture, write the text first and
+place the picture below it. Add a box of
 your own only when no slot fits, with a `role-*` class and no font, size or
 colour set on it. After an apply, an empty `warnings` and an empty
 `themeDrift` in `slide-agent validate --slide <n>` mean the slide follows the
