@@ -14,6 +14,7 @@ import {
 } from '@shared/agent.js';
 import { deckOutline, deckStyleDigest } from '@shared/deckDigest.js';
 import { HtmlAuthoringError, layoutStarterSection, plotAuthoringMarkup, slidesToHtml } from '@shared/htmlSlides.js';
+import { layoutTypeOf } from '@shared/layoutMasters.js';
 import { PLOT_DEFAULT_SIZE, completePlotSpec } from '@shared/plot.js';
 import { capabilities } from '@shared/capabilities.js';
 import { PLAYER_TYPE_CSS } from '@shared/playerTypeCss.js';
@@ -862,8 +863,12 @@ async function validateCommand(argv: string[], io: CliIo): Promise<number> {
       if (element.type !== 'text' || element.layoutMasterId) return [];
 
       const role = element.class.find((name) => /^role-(?:title|heading|body|caption|base)$/.test(name)) ?? null;
-      const own = THEME_TEXT_PROPERTIES.filter((property) =>
-        element.style[property] !== undefined || element.contentStyle?.[property] !== undefined);
+      // What the slide's layout sets for the slot is the design, not drift.
+      const fromLayout = layoutTypeOf(deck, slide, element);
+      const own = THEME_TEXT_PROPERTIES.filter((property) => {
+        const value = element.style[property] ?? element.contentStyle?.[property];
+        return value !== undefined && value !== fromLayout[property];
+      });
       return role !== null && own.length === 0
         ? []
         : [{ slideId: slide.id, elementId: element.id, role: role?.slice(5) ?? null, own: [...own] }];

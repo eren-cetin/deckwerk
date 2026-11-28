@@ -120,8 +120,10 @@ function repeatsTheme(
     }
     case 'color': {
       const own = rgbKey(value);
+      // The generated stylesheet colours captions with the palette's muted
+      // colour after the role's own rule, so that is what a caption shows.
       return own !== null
-        && own === rgbKey(font.color ?? (role === 'caption' ? style.colors.muted : style.colors.text));
+        && own === rgbKey(role === 'caption' ? style.colors.muted : font.color ?? style.colors.text);
     }
     default: return false;
   }

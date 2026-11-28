@@ -4,6 +4,8 @@ import type { Deck, MediaEffect, PlotSpec, Slide, SlideElement, TimelineEntry } 
 import { ZodError } from 'zod';
 import { authoredTypeWarnings, settleAuthoredType, type AuthoredTypeFinding } from './authoredTextRoles.js';
 import { fitAutoTextElement } from './autoFit.js';
+import { THEME_TEXT_PROPERTIES, stripStyleProperties } from './themes.js';
+import { captionPlacement, isCaptionable } from './captions.js';
 import { KATEX_AUTO_RENDER_JS, KATEX_CSS, KATEX_JS } from './katexInline.js';
 import { shapeSvg } from './shapeSvg.js';
 import { plotSvg } from './plotSvg.js';
@@ -757,11 +759,13 @@ export function slidesFromMeasured(deck: Deck, measured: MeasuredSlide[]): Slide
     // Before the layout sync: a slot's box takes its master's styling whole,
     // so only the boxes the layout does not place are left to settle here.
     const findings = new Map<string, AuthoredTypeFinding>();
+    const spacers: string[] = [];
     const built = slideFromMeasured(slide, {
       slideId: slide.id ?? nextSlideId(used, index),
       usedIds: used,
       deck,
       findings,
+      spacers,
     });
     // Reported through the measurement's own warnings, which every compiler
     // returns to the author once the slides are built. Only for boxes that are
@@ -771,7 +775,21 @@ export function slidesFromMeasured(deck: Deck, measured: MeasuredSlide[]): Slide
       const own = built.elements
         .filter((element) => !(element.type === 'text' && element.layoutPlaceholder))
         .flatMap((element) => findings.get(element.id) ?? []);
-      const warnings = authoredTypeWarnings(index + 1, own);
+      const warnings = [
+        ...authoredTypeWarnings(index + 1, own),
+        ...(slide.layout === undefined
+          ? unnamedLayoutWarning(deck, index + 1, slide, built)
+          : bypassedLayoutWarning(deck, index + 1, built)),
+        ...(slide.independent ? looseCaptionWarning(index + 1, built) : []),
+        // A standalone page's blocks carry the browser's stock margins, which
+        // say nothing about what its author meant.
+        ...(spacers.length > 0 && !slide.independent
+          ? [`Section ${index + 1}: margins or padding on the paragraphs inside ${spacers.length} text `
+            + 'box(es) were dropped, as the editor has no control for them. To move text down, put it in '
+            + 'a box of its own or change the order of the content; for the gap between paragraphs, set '
+            + 'data-paragraph-spacing on the box.']
+          : []),
+      ];
       if (warnings.length > 0) slide.warnings = [...(slide.warnings ?? []), ...warnings];
     };
     const layout = slide.layout;
@@ -797,9 +815,144 @@ export function slidesFromMeasured(deck: Deck, measured: MeasuredSlide[]): Slide
       replaceStyle: true,
       forceBackground: !slide.ownBackground,
     });
+    stackSlotsBehindContent(built);
     report();
     return built;
   });
+}
+
+/**
+ * Paint a layout's text slots behind everything the page added to the slide.
+ *
+ * A column's slot is as large as the column, so a picture, its caption, a
+ * table or a plot set inside the column lies within the slot's box. Painted
+ * above them, the slot is what every click on them selects. The layout's own
+ * repeated objects stay at the very back, and the order within each of the
+ * three bands is kept.
+ */
+function stackSlotsBehindContent(slide: Slide): void {
+  const band = (element: SlideElement): number => {
+    if (element.layoutMasterId) return 0;
+
+    return element.type === 'text' && element.layoutPlaceholder ? 1 : 2;
+  };
+  const ordered = [...slide.elements].sort((a, b) => band(a) - band(b) || a.z - b.z);
+  ordered.forEach((element, index) => {
+    element.z = index + 1;
+  });
+}
+
+/** What the browser stamps on a block that the slot's own type and the deck's list rules decide. */
+const SLOT_PROSE_NOISE = [
+  'font-family', 'font-size', 'line-height', 'letter-spacing',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'display', 'list-style-type', 'list-style-position',
+];
+
+/**
+ * Prose written into a layout slot, as the slot's one text box holds it.
+ *
+ * A slot takes its face and size from the layout and the theme, so the sizes
+ * and spacing a standalone page computed for the blocks inside it are dropped;
+ * left in, a sub-heading would stay at the pixel size the page happened to
+ * give it whatever the theme later says. Emphasis stays. A sub-heading
+ * becomes a bold paragraph, which is the structure the editor's own text
+ * editing produces and understands.
+ *
+ * Args:
+ *     html: The slot's inner markup as measured.
+ *
+ * Returns:
+ *     The markup of the slot's text box.
+ */
+function slotProse(html: string): string {
+  const paragraphs = html.replace(/<h[1-6]\b([^>]*)>([\s\S]*?)<\/h[1-6]>/gi,
+    (_heading, attrs: string, inner: string) => `<p${attrs}><b>${inner}</b></p>`);
+  // The heading's weight is now the <b>; as a declaration it would also bold
+  // the paragraph box itself.
+  return stripStyleProperties(
+    paragraphs
+      .replace(/<p\b[^>]*><b>/gi, (open) => stripStyleProperties(open, ['font-weight']))
+      // The browser's stock blue underline is not something the author chose:
+      // a link takes the deck's own link styling.
+      .replace(/<a\b[^>]*>/gi, (open) => stripStyleProperties(
+        open, ['color', 'text-decoration', 'text-decoration-line', 'text-decoration-color', 'cursor'])),
+    SLOT_PROSE_NOISE,
+  );
+}
+
+/**
+ * Word what a slide built beside its layout, rather than in it, should do.
+ *
+ * Returns:
+ *     One warning when a slot of the layout was left as its empty prompt
+ *     while the page added text boxes of its own; none otherwise.
+ */
+function bypassedLayoutWarning(deck: Deck, section: number, built: Slide): string[] {
+  const texts = built.elements.filter((element): element is Extract<SlideElement, { type: 'text' }> =>
+    element.type === 'text' && !element.layoutMasterId);
+  const empty = texts.filter((element) => element.layoutPlaceholder && element.class.includes('placeholder'));
+  const loose = texts.filter((element) => !element.layoutPlaceholder && !element.captionFor);
+  if (empty.length === 0 || loose.length === 0) return [];
+
+  const fitting = layoutChoices(deck)
+    .map((choice) => {
+      const slots = layoutMaster(deck, choice.id).elements
+        .flatMap((element) => (element.type === 'text' && element.layoutPlaceholder ? [element.layoutPlaceholder] : []));
+      return slots.length > 0 ? `${choice.id} (${slots.join(', ')})` : null;
+    })
+    .filter((entry): entry is string => entry !== null);
+  return [`Section ${section}: the layout's ${empty.map((element) => element.layoutPlaceholder).join(', ')} `
+    + `slot was left empty while ${loose.length} text box(es) were added beside it, so the slide is `
+    + 'loose boxes over an empty placeholder. Write that text inside the slot: everything in one '
+    + 'data-layout-slot box (sub-headings, paragraphs, lists) becomes one editable text box, and a second '
+    + `column goes in body-2. Layouts and their slots: ${fitting.join('; ')}. If none fits, use `
+    + 'data-layout="freeform" rather than leaving a slot empty.'];
+}
+
+/**
+ * Word what a standalone page that names no layout is missing.
+ *
+ * Without `data-layout` nothing on the slide is a placeholder, so the deck's
+ * layouts never place or restyle it. Only a page the author wrote from
+ * scratch is told: an export says what the slide already was.
+ */
+function unnamedLayoutWarning(deck: Deck, section: number, measured: MeasuredSlide, built: Slide): string[] {
+  if (!measured.independent || !built.elements.some((element) => element.type === 'text')) return [];
+
+  const choices = layoutChoices(deck).map((choice) => choice.id).join(', ');
+  return [`Section ${section}: the slide names no layout, so the deck's layouts cannot place or restyle `
+    + `it. Put data-layout on the <section> (${choices}) and data-layout-slot on its boxes, or `
+    + 'data-layout="freeform" if none fits.'];
+}
+
+/** How far under a picture a line of text may start and still read as its caption. */
+const CAPTION_REACH = 60;
+
+/**
+ * Word what a caption written as a loose text box should have been.
+ *
+ * Returns:
+ *     One warning when unattached text sits directly under a picture or video
+ *     that has no caption of its own; none otherwise.
+ */
+function looseCaptionWarning(section: number, built: Slide): string[] {
+  const captioned = new Set(built.elements.flatMap((element) =>
+    element.type === 'text' && element.captionFor ? [element.captionFor] : []));
+  const loose = built.elements.filter((element) => element.type === 'text' && !element.captionFor
+    && !element.layoutPlaceholder && !element.layoutMasterId);
+  const under = built.elements.filter(isCaptionable).filter((media) => !captioned.has(media.id)
+    && loose.some((text) => {
+      const gap = text.y - (media.y + media.h);
+      return gap >= -2 && gap <= CAPTION_REACH && text.x < media.x + media.w && text.x + text.w > media.x
+        && text.h < media.h;
+    }));
+  if (under.length === 0) return [];
+
+  return [`Section ${section}: ${under.length} picture(s) have text placed under them that is not their `
+    + 'caption. Write <figure><img …><figcaption>…</figcaption></figure>: the caption then follows the '
+    + 'picture and takes the theme\'s caption type.'];
 }
 
 /** A page the author must fix, as opposed to a compiler that failed. */
@@ -811,6 +964,54 @@ function nextSlideId(used: Set<string>, index: number): string {
   return candidate;
 }
 
+/**
+ * Make each `<figcaption>` the attached caption of its figure's picture.
+ *
+ * This is the box the editor adds under a pasted picture: caption role, the
+ * theme's caption type, kept under the picture as it moves. An author's
+ * caption written as a loose paragraph is none of those, so the figure markup
+ * is what earns the attachment.
+ */
+function attachFigureCaptions(
+  media: Map<string, SlideElement>, captions: Map<string, SlideElement>,
+  findings?: Map<string, AuthoredTypeFinding>,
+): void {
+  for (const [key, caption] of captions) {
+    const owner = media.get(key);
+    if (!owner || !isCaptionable(owner) || caption.type !== 'text' || caption.captionFor) continue;
+
+    Object.assign(caption, captionPlacement(owner), { rot: 0, captionFor: owner.id });
+    if (!caption.class.includes('role-caption')) {
+      caption.class = [...caption.class.filter((name) => !/^role-/.test(name)), 'role-caption'];
+    }
+
+    // A figure's caption is the theme's caption and nothing else: the type a
+    // page gave it would make this one caption unlike every pasted picture's.
+    const finding = findings?.get(caption.id);
+    if (finding) {
+      for (const property of THEME_TEXT_PROPERTIES) delete caption.style[property];
+      delete caption.overrides;
+      findings!.set(caption.id, { inferred: null, untagged: false, overrides: [] });
+    }
+  }
+}
+
+/**
+ * Spacing on the paragraphs inside a text box that the editor has no control
+ * for. A margin or padding there moves text about its box in a way nobody can
+ * see in Props or undo by hand, so it never reaches the deck. The gap after a
+ * paragraph (`margin-bottom`) is the editor's own paragraph spacing and stays.
+ */
+const TEXT_SPACERS = [
+  'margin', 'margin-top', 'margin-left', 'margin-right', 'margin-block', 'margin-inline',
+  'margin-block-start', 'margin-inline-start', 'margin-inline-end',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'padding-block', 'padding-inline', 'text-indent', 'position', 'top', 'left', 'transform',
+];
+
+const TEXT_SPACER_PATTERN = new RegExp(
+  `style\\s*=\\s*("[^"]*|'[^']*)(?<![-\\w])(?:${TEXT_SPACERS.join('|')})\\s*:`, 'i');
+
 /** Turn one measured slide into a deck slide, ids minted where absent. */
 export function slideFromMeasured(
   measured: MeasuredSlide,
@@ -818,10 +1019,14 @@ export function slideFromMeasured(
     slideId: string; usedIds: Set<string>; deck?: Deck;
     /** Filled with what settling each standalone text box found, by element id. */
     findings?: Map<string, AuthoredTypeFinding>;
+    /** Filled with the ids of text boxes whose paragraphs had spacers taken off. */
+    spacers?: string[];
   },
 ): Slide {
   const timeline: TimelineEntry[] = [];
   const elements: SlideElement[] = [];
+  const figureMedia = new Map<string, SlideElement>();
+  const figureCaptions = new Map<string, SlideElement>();
 
   measured.nodes.forEach((node, index) => {
     const id = uniqueId(node.elementId ?? `${opts.slideId}-${node.tag}-${index + 1}`, opts.usedIds);
@@ -834,12 +1039,26 @@ export function slideFromMeasured(
       && !element.table) {
       const finding = settleAuthoredType(element, node.tag, opts.deck);
       opts.findings?.set(element.id, finding);
+    } else if (measured.independent && element.type === 'text' && element.layoutPlaceholder) {
+      element.html = slotProse(element.html);
+    }
+
+    if (element.type === 'text' && !element.table) {
+      // Stripping rewrites every style attribute it reads, so the markup
+      // changing is no sign that a spacer was there.
+      if (TEXT_SPACER_PATTERN.test(element.html)) {
+        opts.spacers?.push(element.id);
+        element.html = stripStyleProperties(element.html, TEXT_SPACERS);
+      }
     }
 
     elements.push(element);
+    if (node.dataset.figureMedia !== undefined) figureMedia.set(node.dataset.figureMedia, element);
+    if (node.dataset.figureCaption !== undefined) figureCaptions.set(node.dataset.figureCaption, element);
     const build = buildFromNode(node, id, timeline.length);
     if (build) timeline.push(build);
   });
+  attachFigureCaptions(figureMedia, figureCaptions, opts.findings);
 
   return {
     id: opts.slideId,

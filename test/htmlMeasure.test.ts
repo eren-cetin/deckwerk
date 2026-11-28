@@ -156,6 +156,49 @@ describe('HTML draft file rendering', () => {
   });
 });
 
+describe('a layout slot in the walk', () => {
+  const slide = (inner: string) => measureSlides(pageFrame(`<!doctype html><html><head></head><body>
+    <section class="slide" data-layout="standard">${inner}</section></body></html>`))[0];
+
+  // Dissolved into one object per block, the layout's placeholder took the
+  // first paragraph and the rest were loose boxes beside it.
+  it('is one text object, whatever prose is written into it', () => {
+    const measured = slide(`<h1 data-layout-slot="title">Title</h1>
+      <div data-layout-slot="body"><h3>What they show</h3><p>A loss aligns states.</p><ul><li>One</li><li>Two</li></ul></div>`);
+    expect(measured.nodes.map((node) => [node.tag, node.dataset.layoutSlot])).toEqual([
+      ['h1', 'title'], ['div', 'body'],
+    ]);
+    expect(measured.nodes[1].html).toContain('What they show');
+    expect(measured.nodes[1].html).toContain('<li');
+  });
+
+  it('is walked as before when it holds something that is not text', () => {
+    const measured = slide(`<div data-layout-slot="body"><p>Beside a picture</p><img src="assets/a.png" width="200" height="100"></div>`);
+    expect(measured.nodes.map((node) => node.tag)).toEqual(['p', 'img']);
+  });
+});
+
+describe('a figure in the walk', () => {
+  const slide = (inner: string) => measureSlides(pageFrame(`<!doctype html><html><head></head><body>
+    <section class="slide">${inner}</section></body></html>`))[0];
+
+  // A caption written as a loose paragraph was nobody's caption: it did not
+  // follow its picture and took whatever type the author gave it.
+  it('marks a picture and its figcaption as two halves of one figure', () => {
+    const measured = slide(`<p>Before</p><figure><img src="assets/a.png" width="200" height="100">
+      <figcaption>Figure 1. What it shows.</figcaption></figure>`);
+    const marks = measured.nodes.map((node) => [node.tag, node.dataset.figureMedia, node.dataset.figureCaption]);
+    expect(marks).toEqual([['p', undefined, undefined], ['img', '0', undefined], ['figcaption', undefined, '0']]);
+  });
+
+  it('marks nothing when a figure holds two pictures, as the caption is neither one\'s', () => {
+    const measured = slide(`<figure><img src="assets/a.png" width="200" height="100">
+      <img src="assets/b.png" width="200" height="100"><figcaption>Both.</figcaption></figure>`);
+    expect(measured.nodes.every((node) => node.dataset.figureMedia === undefined
+      && node.dataset.figureCaption === undefined)).toBe(true);
+  });
+});
+
 describe('the walk', () => {
   it('bakes computed presentation styles only for independent documents', () => {
     const doc = pageFrame(`<!doctype html><html><head><style>

@@ -370,6 +370,28 @@ export function measureSlides(doc: Document): MeasuredSlide[] {
 
   const CONTENT_TAGS = new Set(['img', 'video', 'svg', 'canvas', 'table', 'iframe']);
 
+  /**
+   * Which `<figure>` a node is the picture or the caption of.
+   *
+   * A figure holding one picture and one `<figcaption>` is the deck's own
+   * captioned picture, so the two halves are marked with the figure's number
+   * for the build to attach one to the other. Anything looser is left as
+   * separate objects, since there would be no telling whose caption it is.
+   */
+  function figurePart(node: HTMLElement): Record<string, string> {
+    const figure = node.closest('figure');
+    if (!figure || node === figure) return {};
+
+    const media = figure.querySelectorAll('img, video');
+    const captions = figure.querySelectorAll('figcaption');
+    if (media.length !== 1 || captions.length !== 1) return {};
+
+    const key = String([...node.ownerDocument.querySelectorAll('figure')].indexOf(figure));
+    if (node === captions[0]) return { figureCaption: key };
+
+    return node === media[0] || node.contains(media[0]) ? { figureMedia: key } : {};
+  }
+
   const found = doc.querySelectorAll<HTMLElement>('section.slide, [data-slide-id]');
   // The body fallback exists for hand-written fragments. A page with no slide
   // roots *and* nothing in its body — a scoped export whose sections were all
@@ -615,6 +637,15 @@ export function measureSlides(doc: Document): MeasuredSlide[] {
     // Any declared element — html, shape, image, video, unsupported — is one
     // object no matter what markup it carries inside.
     if (node.dataset.element) return true;
+    // A layout slot is one text box, whatever prose is written into it:
+    // sub-headings, paragraphs and lists are that box's content. Dissolving
+    // the slot into one object per block left the layout's placeholder with
+    // the first paragraph and scattered the rest as loose boxes beside it --
+    // the opposite of what naming the slot asks for. A slot holding something
+    // that is not text (a picture, a table, a declared element) cannot be one
+    // text box and is walked as before.
+    if (node.dataset.layoutSlot
+      && !node.querySelector('img, video, svg, canvas, iframe, table, [data-element]')) return true;
     const tag = node.tagName.toLowerCase();
     if (complexClippedMediaFrame(node)) {
       node.dataset.element = 'html';
@@ -1230,7 +1261,7 @@ export function measureSlides(doc: Document): MeasuredSlide[] {
         ? [...node.classList].filter((name) => /^role-(?:title|heading|body|caption|base)$/.test(name))
         : [...node.classList].filter((name) =>
           name !== 'slide' && name !== 'element' && !name.startsWith('element-')),
-      dataset: { ...node.dataset } as Record<string, string>,
+      dataset: { ...node.dataset, ...figurePart(node) } as Record<string, string>,
       rect: box,
       rotation,
       // Verbatim markup still carries its authored CSS inside the isolated

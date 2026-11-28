@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authoredTypeWarnings, settleAuthoredType } from '../src/shared/authoredTextRoles.js';
+import { CAPTION_GAP } from '../src/shared/captions.js';
 import { emptyDeck, type Deck, type SlideElement } from '../src/shared/deck.js';
 import { slidesFromMeasured, type MeasuredNode, type MeasuredSlide } from '../src/shared/htmlSlides.js';
 import { defaultLayoutMasters } from '../src/shared/layoutMasters.js';
@@ -97,10 +98,10 @@ describe('compiling a standalone page onto the deck’s theme', () => {
   });
 
   it('keeps a tagged box on its role with no type of its own, and reports nothing', () => {
-    const measured = [page(true, [node('h1', ['role-title'], {
+    const measured = [{ ...page(true, [node('h1', ['role-title'], {
       'font-family': 'Avenir, sans-serif', 'font-size': '90px', 'font-weight': '700',
       'line-height': '90px', 'letter-spacing': '-1.8px', color: 'rgb(255, 255, 255)',
-    })])];
+    })]), layout: 'freeform' }];
     const [slide] = slidesFromMeasured(themedDeck(), measured);
     const title = slide.elements[0] as TextEl;
     expect(title.class).toEqual(['role-title']);
@@ -109,7 +110,7 @@ describe('compiling a standalone page onto the deck’s theme', () => {
   });
 
   it('reports inferred roles and overrides through the compile’s warnings', () => {
-    const measured = [page(true, [node('h1', [], { 'font-size': '120px', 'font-weight': '700' })])];
+    const measured = [{ ...page(true, [node('h1', [], { 'font-size': '120px', 'font-weight': '700' })]), layout: 'freeform' }];
     const [slide] = slidesFromMeasured(themedDeck(), measured);
     const title = slide.elements[0] as TextEl;
     expect(title.class).toEqual(['role-title']);
@@ -147,5 +148,126 @@ describe('compiling a standalone page onto the deck’s theme', () => {
     const ids = slide.elements.map((element) => element.id);
     expect(ids.filter((id) => id === 's1--master--logo')).toHaveLength(1);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('holds a slot\u2019s prose as one text box in the editor\u2019s own markup', () => {
+    const deck = themedDeck();
+    const body = {
+      ...node('div', [], { 'font-size': '40px' }, { layoutSlot: 'body' }),
+      html: '<h3 style="font-size: 46.8px; font-weight: 700; line-height: 60px;">What they show</h3>'
+        + '<p style="margin-top: 12px">A <span style="color: rgb(255, 0, 0)">patch-wise</span> loss.</p>'
+        + '<ul style="padding-left: 40px;"><li style="margin-top: 1.5px; margin-bottom: 1.5px;">One</li></ul>',
+    };
+    const measured = [{ ...page(true, [node('h1', [], {}, { layoutSlot: 'title' }), body]), layout: 'standard' }];
+    const [slide] = slidesFromMeasured(deck, measured);
+    const slot = slide.elements.find((element) => element.type === 'text' && element.layoutPlaceholder === 'body') as TextEl;
+    // Sizes and spacing the page computed are the slot's and the theme's to
+    // decide; a sub-heading is a bold paragraph; emphasis stays.
+    expect(slot.html).toBe('<p><b>What they show</b></p>'
+      + '<p>A <span style="color: rgb(255, 0, 0)">patch-wise</span> loss.</p><ul><li>One</li></ul>');
+    expect(slide.elements.filter((element) => element.type === 'text')).toHaveLength(2);
+    expect(measured[0].warnings ?? []).toEqual([]);
+  });
+
+  it('says so when a slide is built beside its layout instead of in it', () => {
+    const deck = themedDeck();
+    const measured = [{
+      ...page(true, [
+        node('h1', [], {}, { layoutSlot: 'title' }),
+        node('p', ['role-body'], {}),
+        { ...node('p', ['role-body'], {}), rect: { x: 1000, y: 300, w: 800, h: 120 } },
+      ]),
+      layout: 'title',
+    }];
+    slidesFromMeasured(deck, measured);
+    // The title layout has no body slot, so nothing was left empty: no warning.
+    expect((measured[0].warnings ?? []).some((warning) => /left empty/.test(warning))).toBe(false);
+
+    const bypassed = [{
+      ...page(true, [
+        node('h1', [], {}, { layoutSlot: 'title' }),
+        node('h3', ['role-heading'], {}),
+        node('p', ['role-caption'], {}),
+      ]),
+      layout: 'standard',
+    }];
+    slidesFromMeasured(deck, bypassed);
+    const warning = (bypassed[0].warnings ?? []).find((entry) => /left empty/.test(entry));
+    expect(warning).toMatch(/^Section 1: the layout's body slot was left empty while 2 text box\(es\)/);
+    expect(warning).toContain('standard (title, body)');
+    expect(warning).toContain('freeform');
+  });
+  it('attaches a figcaption to its figure\u2019s picture as the caption box under it', () => {
+    const picture = {
+      ...node('img', [], {}, { figureMedia: '0' }),
+      rect: { x: 200, y: 300, w: 600, h: 400 }, attrs: { src: 'assets/a.png' },
+    };
+    const words = {
+      ...node('figcaption', [], { 'font-size': '19px', color: 'rgb(1, 2, 3)' }, { figureCaption: '0' }),
+      rect: { x: 230, y: 760, w: 500, h: 40 },
+    };
+    const [slide] = slidesFromMeasured(themedDeck(), [page(true, [picture, words])]);
+    const image = slide.elements.find((element) => element.type === 'image')!;
+    const caption = slide.elements.find((element) => element.type === 'text') as TextEl;
+    expect(caption.captionFor).toBe(image.id);
+    expect(caption.class).toContain('role-caption');
+    expect(caption).toMatchObject({ x: 200, y: 300 + 400 + CAPTION_GAP, w: 600 });
+    // Whatever size the page gave it, a figure's caption is the theme's.
+    expect(caption.style['font-size']).toBeUndefined();
+    expect(caption.overrides).toBeUndefined();
+  });
+  it('says so when a page of its own names no layout, or captions a picture with loose text', () => {
+    const picture = { ...node('img', [], {}), rect: { x: 200, y: 300, w: 600, h: 400 }, attrs: { src: 'assets/a.png' } };
+    const under = { ...node('p', ['role-caption'], {}), rect: { x: 200, y: 716, w: 600, h: 40 } };
+    const measured = [page(true, [picture, under])];
+    slidesFromMeasured(themedDeck(), measured);
+    const warnings = measured[0].warnings ?? [];
+    expect(warnings.some((warning) => /names no layout/.test(warning))).toBe(true);
+    expect(warnings.some((warning) => /<figcaption>/.test(warning))).toBe(true);
+
+    // An export says what the slide already was, and a real figure is right.
+    const exported = [page(false, [picture, under])];
+    slidesFromMeasured(themedDeck(), exported);
+    expect(exported[0].warnings).toBeUndefined();
+    const figure = [{
+      ...page(true, [
+        { ...picture, dataset: { figureMedia: '0' } }, { ...under, tag: 'figcaption', dataset: { figureCaption: '0' } },
+      ]),
+      layout: 'freeform',
+    }];
+    slidesFromMeasured(themedDeck(), figure);
+    expect(figure[0].warnings ?? []).toEqual([]);
+  });
+  it('paints a column\u2019s slot behind the picture and caption set inside it', () => {
+    const picture = {
+      ...node('img', [], {}, { figureMedia: '0' }),
+      rect: { x: 200, y: 300, w: 600, h: 300 }, attrs: { src: 'assets/a.png' },
+    };
+    const words = { ...node('figcaption', [], {}, { figureCaption: '0' }), rect: { x: 200, y: 616, w: 600, h: 40 } };
+    // Written first, the picture would otherwise lie under the slot's box.
+    const measured = [{
+      ...page(true, [picture, words, node('h1', [], {}, { layoutSlot: 'title' }), node('div', [], {}, { layoutSlot: 'body' })]),
+      layout: 'standard',
+    }];
+    const [slide] = slidesFromMeasured(themedDeck(), measured);
+    const z = (match: (element: SlideElement) => boolean) => slide.elements.find(match)!.z;
+    const slots = slide.elements.filter((element) => element.type === 'text' && element.layoutPlaceholder);
+    const front = Math.max(...slots.map((element) => element.z));
+    expect(z((element) => element.type === 'image')).toBeGreaterThan(front);
+    expect(z((element) => element.type === 'text' && !!element.captionFor)).toBeGreaterThan(front);
+    expect(new Set(slide.elements.map((element) => element.z)).size).toBe(slide.elements.length);
+  });
+  it('drops spacers from the paragraphs inside a text box, and says so', () => {
+    const spaced = {
+      ...node('div', ['role-body'], {}, { layoutSlot: 'body' }),
+      html: '<p style="margin: 549px 0 0; color: red">Pushed down</p>'
+        + '<p style="padding-left: 40px; margin-bottom: 12px">Indented</p>',
+    };
+    const measured = [{ ...page(false, [node('h1', ['role-title'], {}, { layoutSlot: 'title' }), spaced]), layout: 'standard' }];
+    const [slide] = slidesFromMeasured(themedDeck(), measured);
+    const body = slide.elements.find((element) => element.type === 'text' && element.layoutPlaceholder === 'body') as TextEl;
+    // The gap after a paragraph is the editor's own paragraph spacing.
+    expect(body.html).toBe('<p style="color: red">Pushed down</p><p style="margin-bottom: 12px">Indented</p>');
+    expect((measured[0].warnings ?? []).filter((warning) => /margins or padding/.test(warning))).toHaveLength(1);
   });
 });
