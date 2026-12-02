@@ -526,9 +526,9 @@ export const SlideSchema = z.object({
   /** Kept in the deck and editable, but stepped over when presenting. */
   skipped: z.boolean().optional(),
   /**
-   * The id of the section (in `deck.sections`) this slide belongs to. A slide
-   * without one, or naming one the deck does not have, is in the section of
-   * the slide before it. See sections.ts.
+   * The id of the section or subsection (in `deck.sections`) this slide
+   * belongs to. A slide without one, or naming one the deck does not have, is
+   * where the slide before it is. See sections.ts.
    */
   section: Id.optional(),
   elements: z.array(ElementSchema).default([]),
@@ -599,9 +599,10 @@ export const DeckSchema = z.object({
   customLayouts: z.array(CustomLayoutSchema).default([]),
   /**
    * Named runs of slides, folded together in the slide rail. Order follows
-   * the slides; this only names them. See sections.ts.
+   * the slides; this only names them. An entry with a `parent` is a
+   * subsection of that section. See sections.ts.
    */
-  sections: z.array(z.object({ id: Id, name: z.string() })).default([]),
+  sections: z.array(z.object({ id: Id, name: z.string(), parent: Id.optional() })).default([]),
   /** Deck-wide motion curve for Morph transitions. */
   morphEasing: z.enum(['ease-in-out', 'ease-out', 'linear']).default('ease-in-out'),
   slides: z.array(SlideSchema).default([]),

@@ -1226,4 +1226,105 @@ describe('sections in the slide rail', () => {
     expect(headers(host)).toEqual([['Default section', '4']]);
     expect(store.get().deck.slides).toHaveLength(4);
   });
+
+  /** "Method" from the third slide, with a subsection "Setup" from the fourth. */
+  async function withSetupSubsection() {
+    const made = await withMethodSection();
+    made.store.selectSlide(3);
+    made.host.querySelector<HTMLElement>('.rail-item[data-slide-id="slide-4"]')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLButtonElement>('#ctx-menu button')]
+      .find((item) => item.textContent === 'Start a subsection here')!.click();
+    await flush();
+    const input = made.host.querySelector<HTMLInputElement>('.rail-section-rename')!;
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute('aria-label')).toBe('Subsection name');
+    type(input, 'Setup', 'Enter');
+    return made;
+  }
+
+  const fire = (target: HTMLElement, kind: string) => {
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { effectAllowed: '', dropEffect: '', setData: () => {}, getData: () => '', setDragImage: () => {} },
+    });
+    target.dispatchEvent(event);
+  };
+
+  it('starts a subsection at the current slide from the slide menu, under its section and named straight away', async () => {
+    const { host, store } = await withSetupSubsection();
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3'], ['Setup', '2']]);
+    const header = host.querySelectorAll<HTMLElement>('.rail-section')[2];
+    expect(header.classList.contains('rail-subsection')).toBe(true);
+    expect(header.getAttribute('aria-level')).toBe('3');
+    const sections = store.get().deck.sections;
+    expect(sections[2].parent).toBe(sections[1].id);
+    // The section's own slide stays above the subsection's header.
+    expect([...host.children].map((child) => (child as HTMLElement).dataset.slideId ?? child.className.split(' ')[0]).slice(4, 8))
+      .toEqual(['slide-3', 'rail-section', 'slide-4', 'slide-5']);
+
+    store.undo();
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3'], ['Untitled subsection', '2']]);
+    store.undo();
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3']]);
+  });
+
+  it('names the subsection that already starts at the current slide instead of adding another', async () => {
+    const { host, store } = await withSetupSubsection();
+    store.selectSlide(3);
+    button(host, '+ Subsection').click();
+    await flush();
+    expect(host.querySelector<HTMLInputElement>('.rail-section-rename')!.value).toBe('Setup');
+    expect(store.get().deck.sections).toHaveLength(3);
+  });
+
+  it('folds a subsection on its own, and with its section', async () => {
+    const { host, store } = await withSetupSubsection();
+    store.selectSlide(0);
+    host.querySelectorAll<HTMLButtonElement>('.rail-section-toggle')[2].click();
+    expect(rows(host)).toEqual(['slide-1', 'slide-2', 'slide-3']);
+    host.querySelectorAll<HTMLButtonElement>('.rail-section-toggle')[1].click();
+    expect(rows(host)).toEqual(['slide-1', 'slide-2']);
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3']]);
+    // Going to a slide in the folded subsection opens both.
+    store.selectSlide(4);
+    expect(rows(host)).toEqual(['slide-1', 'slide-2', 'slide-3', 'slide-4', 'slide-5']);
+  });
+
+  it('puts slides dropped on a subsection’s header into it, and selects it from its header', async () => {
+    const { host, store } = await withSetupSubsection();
+    store.selectSlide(0);
+    fire(host.querySelector<HTMLElement>('.rail-item[data-slide-id="slide-1"]')!, 'dragstart');
+    fire(host.querySelectorAll<HTMLElement>('.rail-section')[2], 'drop');
+    expect(store.get().deck.slides.map((slide) => slide.id)).toEqual(['slide-2', 'slide-3', 'slide-1', 'slide-4', 'slide-5']);
+    expect(headers(host)).toEqual([['Default section', '1'], ['Method', '4'], ['Setup', '3']]);
+
+    host.querySelectorAll<HTMLElement>('.rail-section')[2]
+      .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect([...store.get().slideSelection]).toEqual(['slide-1', 'slide-4', 'slide-5']);
+  });
+
+  it('moves a subsection to another section by its header, as one undo step', async () => {
+    const { host, store } = await withSetupSubsection();
+    fire(host.querySelectorAll<HTMLElement>('.rail-section')[2], 'dragstart');
+    fire(host.querySelectorAll<HTMLElement>('.rail-section')[0], 'drop');
+    expect(store.get().deck.slides.map((slide) => slide.id)).toEqual(['slide-1', 'slide-2', 'slide-4', 'slide-5', 'slide-3']);
+    expect(headers(host)).toEqual([['Default section', '4'], ['Setup', '2'], ['Method', '1']]);
+    const sections = store.get().deck.sections;
+    expect(sections.find((section) => section.name === 'Setup')!.parent)
+      .toBe(sections.find((section) => section.name === 'Default section')!.id);
+
+    store.undo();
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3'], ['Setup', '2']]);
+  });
+
+  it('removes a subsection from its header’s menu without losing slides', async () => {
+    const { host, store } = await withSetupSubsection();
+    host.querySelectorAll<HTMLElement>('.rail-section')[2]
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLButtonElement>('#ctx-menu button')]
+      .find((item) => item.textContent === 'Remove subsection (keep slides)')!.click();
+    expect(headers(host)).toEqual([['Default section', '2'], ['Method', '3']]);
+    expect(store.get().deck.slides).toHaveLength(5);
+  });
 });

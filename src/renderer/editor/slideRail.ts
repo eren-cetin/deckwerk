@@ -12,12 +12,15 @@ import type { Deck, Slide } from '@shared/deck.js';
 import { sameSlideIgnoringNotes, type EditorStore } from './store.js';
 import {
   addSection,
+  addSubsection,
   adoptSection,
   pinSections,
   pruneSections,
   removeSection,
   renameSection,
+  reparentSubsection,
   sectionRuns,
+  slidePlaces,
   slideSections,
   type SectionRun,
 } from '@shared/sections.js';
@@ -33,6 +36,16 @@ const THUMB_WIDTH = 168;
 const THUMB_CACHE_LIMIT = 40;
 /** Sections folded in the rail, by id, remembered between sessions. */
 const COLLAPSED_SECTIONS_KEY = 'deckwerk.rail.collapsed-sections';
+
+/** What is being dragged in the rail: slides, or a header with all of its slides. */
+interface RailDrag {
+  ids: Set<string>;
+  grabbed: string;
+  /** The section or subsection whose header was grabbed. */
+  section?: string;
+  /** True when that header is a subsection's. */
+  subsection?: boolean;
+}
 
 function readCollapsedSections(): Set<string> {
   try {
@@ -62,7 +75,7 @@ export class SlideRail {
    * slide when the grabbed row is part of the selection. `grabbed` is the row
    * under the pointer, which stays current after the drop.
    */
-  private drag: { ids: Set<string>; grabbed: string; section?: string } | null = null;
+  private drag: RailDrag | null = null;
   /** Sections folded to their header (see COLLAPSED_SECTIONS_KEY). */
   private collapsedSections = readCollapsedSections();
   /**
@@ -328,17 +341,13 @@ export class SlideRail {
     // Each section under its header, folded or not; slides before the first
     // section have no header.
     for (const run of sectionRuns(deck)) {
-      if (run.section) {
-        const containsActive = slideIndex >= run.start && slideIndex <= run.end;
-        let folded = this.collapsedSections.has(run.section.id);
-        if (folded && containsActive && deck.slides[slideIndex]?.id !== this.foldedActiveSlideId) {
-          this.setSectionFolded(run.section.id, false);
-          folded = false;
-        }
-        children.push(this.buildSectionHeader(deck, run, folded, slideSelection));
-        if (folded) continue;
+      if (run.section && this.pushHeader(children, deck, run, false, slideIndex, slideSelection)) continue;
+
+      for (const part of run.parts ?? [run]) {
+        if (part.section && this.pushHeader(children, deck, part, true, slideIndex, slideSelection)) continue;
+
+        this.pushSlides(children, deck, part.start, part.end, slideIndex, slideSelection);
       }
-      this.pushSlides(children, deck, run.start, run.end, slideIndex, slideSelection);
     }
 
     const actions = document.createElement('div');
@@ -346,6 +355,7 @@ export class SlideRail {
     actions.append(
       railButton('+ Slide', () => this.addSlide()),
       railButton('+ Section', () => this.addSectionAtActive()),
+      railButton('+ Subsection', () => this.addSubsectionAtActive()),
       railButton('Duplicate', () => this.duplicateSlide()),
       railButton(
         deck.slides[slideIndex]?.skipped ? 'Show' : 'Hide',
@@ -355,6 +365,33 @@ export class SlideRail {
     );
     children.push(actions);
     this.patchChildren(children);
+  }
+
+  /**
+   * Add a section's or subsection's header, unfolding it first when the
+   * current slide is inside and the author did not fold it around that slide.
+   *
+   * Returns:
+   *     Whether it is folded, so its slides are left out.
+   */
+  private pushHeader(
+    children: HTMLElement[],
+    deck: Deck,
+    run: SectionRun,
+    subsection: boolean,
+    slideIndex: number,
+    slideSelection: Set<string>,
+  ): boolean {
+    const id = run.section!.id;
+    const containsActive = slideIndex >= run.start && slideIndex <= run.end;
+    let folded = this.collapsedSections.has(id);
+    if (folded && containsActive && deck.slides[slideIndex]?.id !== this.foldedActiveSlideId) {
+      this.setSectionFolded(id, false);
+      folded = false;
+    }
+
+    children.push(this.buildSectionHeader(deck, run, folded, slideSelection, subsection));
+    return folded;
   }
 
   /**
@@ -744,6 +781,12 @@ export class SlideRail {
         this.foldedActiveSlideId = deck.slides[slideIndex]?.id ?? null;
       }
       this.setSectionFolded(run.section.id, fold);
+      // Folded sections hide their subsections anyway; unfolding opens them all.
+      if (fold) continue;
+
+      for (const part of run.parts ?? []) {
+        if (part.section) this.setSectionFolded(part.section.id, false);
+      }
     }
 
     this.render();
@@ -752,10 +795,14 @@ export class SlideRail {
   /**
    * A section's header: a disclosure triangle that folds it, its name
    * (double-click to rename) and, folded, how many slides it holds. A click
-   * selects the whole section; dragging the header moves it.
+   * selects the whole section; dragging the header moves it. A subsection's
+   * header is the same control, set in under its section's.
    */
-  private buildSectionHeader(deck: Deck, run: SectionRun, folded: boolean, slideSelection: Set<string>): HTMLElement {
+  private buildSectionHeader(
+    deck: Deck, run: SectionRun, folded: boolean, slideSelection: Set<string>, subsection = false,
+  ): HTMLElement {
     const section = run.section!;
+    const kind = subsection ? 'subsection' : 'section';
     const count = run.end - run.start + 1;
     // The header being renamed stays the same node: replacing it would take
     // the field (and the author's typing) away mid-word.
@@ -771,13 +818,13 @@ export class SlideRail {
       return editing;
     }
     const header = document.createElement('div');
-    header.className = `rail-section${folded ? ' folded' : ''}`;
+    header.className = `rail-section${subsection ? ' rail-subsection' : ''}${folded ? ' folded' : ''}`;
     header.dataset.sectionId = section.id;
     header.dataset.start = String(run.start);
     header.dataset.end = String(run.end);
     header.draggable = this.renamingSection !== section.id;
     header.setAttribute('role', 'heading');
-    header.setAttribute('aria-level', '2');
+    header.setAttribute('aria-level', subsection ? '3' : '2');
     const selected = deck.slides.slice(run.start, run.end + 1).every((slide) => slideSelection.has(slide.id));
     header.classList.toggle('selected', selected && slideSelection.size >= count);
 
@@ -786,7 +833,7 @@ export class SlideRail {
     toggle.className = 'rail-section-toggle';
     toggle.setAttribute('aria-expanded', String(!folded));
     toggle.setAttribute('aria-label', `${folded ? 'Expand' : 'Collapse'} ${section.name}`);
-    toggle.title = folded ? 'Expand section' : 'Collapse section';
+    toggle.title = `${folded ? 'Expand' : 'Collapse'} ${kind}`;
     toggle.innerHTML = '<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true">'
       + '<path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" '
       + 'stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -802,7 +849,7 @@ export class SlideRail {
     count_.title = `${count} slide${count === 1 ? '' : 's'}`;
 
     if (this.renamingSection === section.id) {
-      header.append(toggle, this.renameField(section.id, section.name), count_);
+      header.append(toggle, this.renameField(section.id, section.name, kind), count_);
     } else {
       const name = document.createElement('span');
       name.className = 'rail-section-name';
@@ -825,8 +872,8 @@ export class SlideRail {
       this.onSlideActivate?.(run.start);
       this.host.focus({ preventScroll: true });
     });
-    header.addEventListener('contextmenu', (event) => this.onSectionMenu(event, run, folded));
-    this.bindSectionDrag(header, run);
+    header.addEventListener('contextmenu', (event) => this.onSectionMenu(event, run, folded, kind));
+    this.bindSectionDrag(header, run, subsection);
     return header;
   }
 
@@ -836,12 +883,12 @@ export class SlideRail {
   }
 
   /** The name, editable in place: Return or leaving the field keeps it, Escape does not. */
-  private renameField(id: string, current: string): HTMLInputElement {
+  private renameField(id: string, current: string, kind: 'section' | 'subsection'): HTMLInputElement {
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'rail-section-rename';
     input.value = current;
-    input.setAttribute('aria-label', 'Section name');
+    input.setAttribute('aria-label', kind === 'section' ? 'Section name' : 'Subsection name');
     let done = false;
     const finish = (keep: boolean) => {
       if (done) return;
@@ -849,7 +896,7 @@ export class SlideRail {
       this.renamingSection = null;
       const name = input.value.trim();
       if (keep && name && name !== current) {
-        this.store.commit((deck) => renameSection(deck, id, name), { label: 'Rename section' });
+        this.store.commit((deck) => renameSection(deck, id, name), { label: `Rename ${kind}` });
       } else {
         this.render();
       }
@@ -892,21 +939,44 @@ export class SlideRail {
     this.startRename(id);
   }
 
-  private onSectionMenu(ev: MouseEvent, run: SectionRun, folded: boolean): void {
+  /** Start a subsection at the current slide and name it straight away. */
+  addSubsectionAtActive(): void {
+    const { deck, slideIndex } = this.store.get();
+    const places = slidePlaces(deck);
+    const here = places[slideIndex];
+    if (!here) return;
+
+    // Already the first slide of a subsection: name that one instead.
+    if (here.subsection && places[slideIndex - 1]?.subsection !== here.subsection) {
+      this.startRename(here.subsection);
+      return;
+    }
+
+    let id = '';
+    this.store.commit((next) => {
+      id = addSubsection(next, slideIndex, 'Untitled subsection');
+    }, { label: 'Add subsection' });
+    const parent = this.store.get().deck.sections.find((section) => section.id === id)?.parent;
+    if (parent) this.setSectionFolded(parent, false);
+    this.setSectionFolded(id, false);
+    this.startRename(id);
+  }
+
+  private onSectionMenu(ev: MouseEvent, run: SectionRun, folded: boolean, kind: 'section' | 'subsection'): void {
     ev.preventDefault();
     ev.stopPropagation();
     const section = run.section!;
     this.showMenu(ev, [
-      { label: 'Rename section', action: () => this.startRename(section.id) },
-      { label: folded ? 'Expand section' : 'Collapse section', action: () => this.toggleSection(run, !folded) },
+      { label: `Rename ${kind}`, action: () => this.startRename(section.id) },
+      { label: `${folded ? 'Expand' : 'Collapse'} ${kind}`, action: () => this.toggleSection(run, !folded) },
       'separator',
       { label: 'Collapse all sections', action: () => this.setAllSectionsFolded(true) },
       { label: 'Expand all sections', action: () => this.setAllSectionsFolded(false) },
       'separator',
       {
-        label: 'Remove section (keep slides)',
+        label: `Remove ${kind} (keep slides)`,
         action: () => {
-          this.store.commit((deck) => removeSection(deck, section.id), { label: 'Remove section' });
+          this.store.commit((deck) => removeSection(deck, section.id), { label: `Remove ${kind}` });
           this.setSectionFolded(section.id, false);
         },
       },
@@ -942,14 +1012,16 @@ export class SlideRail {
 
   /**
    * Drag a header to move its whole section; drop slides on a header to put
-   * them at the start of that section.
+   * them at the start of that section. A subsection dropped on a section's
+   * header becomes that section's first; dropped on another subsection's, it
+   * lands just before it.
    */
-  private bindSectionDrag(header: HTMLElement, run: SectionRun): void {
+  private bindSectionDrag(header: HTMLElement, run: SectionRun, subsection: boolean): void {
     const sectionId = run.section!.id;
     header.addEventListener('dragstart', (e) => {
       const deck = this.store.get().deck;
       const ids = new Set(deck.slides.slice(run.start, run.end + 1).map((slide) => slide.id));
-      this.drag = { ids, grabbed: deck.slides[run.start].id, section: sectionId };
+      this.drag = { ids, grabbed: deck.slides[run.start].id, section: sectionId, subsection };
       e.dataTransfer?.setData('text/plain', run.section!.name);
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
@@ -964,8 +1036,12 @@ export class SlideRail {
       this.clearDragImage();
       this.render();
     });
+    // A header cannot be dropped on itself, nor a section on one of its own subsections.
+    const droppable = (drag: RailDrag | null): drag is RailDrag => Boolean(drag)
+      && drag!.section !== sectionId
+      && !(drag!.section && drag!.ids.has(this.store.get().deck.slides[run.start]?.id ?? ''));
     header.addEventListener('dragover', (e) => {
-      if (!this.drag || this.drag.section === sectionId) return;
+      if (!droppable(this.drag)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       header.classList.add('drop-into');
@@ -975,34 +1051,55 @@ export class SlideRail {
       e.preventDefault();
       header.classList.remove('drop-into');
       const drag = this.drag;
-      if (!drag || drag.section === sectionId) return;
+      if (!droppable(drag)) return;
       this.drag = null;
-      // Slides go to the top of the section; a section goes just before it.
-      this.moveSlides(drag, run.start, drag.section ? null : sectionId);
+      if (!drag.section) {
+        // Slides go to the top of the section or subsection.
+        this.moveSlides(drag, run.start, sectionId);
+        return;
+      }
+
+      const deck = this.store.get().deck;
+      const home = sectionRuns(deck).find((candidate) => run.start >= candidate.start && run.start <= candidate.end)!;
+      if (!drag.subsection) {
+        // A section goes just before the section this header is in.
+        this.moveSlides(drag, home.start, null);
+        return;
+      }
+
+      // A section's own slides stay ahead of its subsections.
+      const own = home.parts?.[0];
+      const top = own && !own.section ? own.end + 1 : home.start;
+      this.moveSlides(drag, subsection ? run.start : top, null, home.section!.id);
     });
   }
 
   /**
    * Move the dragged slides to `insertAt` in one undoable step. A whole
-   * section keeps its own name; slides join `section` (the one they were
-   * dropped into), even when they did not change place.
+   * section keeps its own name; slides join `section` (the section or
+   * subsection they were dropped into), even when they did not change place.
+   * A dragged subsection becomes one of `parent`'s.
    */
-  private moveSlides(drag: { ids: Set<string>; grabbed: string; section?: string }, insertAt: number, section: string | null): void {
+  private moveSlides(drag: RailDrag, insertAt: number, section: string | null, parent?: string): void {
     const before = this.store.get().deck;
     const order = reorderSlides(before.slides, drag.ids, insertAt) ?? before.slides;
-    const sections = slideSections(before);
+    const places = slidePlaces(before);
     const joins = !drag.section && section !== null && before.slides
-      .some((slide, index) => drag.ids.has(slide.id) && sections[index] !== section);
-    if (order === before.slides && !joins) return;
+      .some((slide, index) => drag.ids.has(slide.id)
+        && (places[index].subsection ?? places[index].section) !== section);
+    const reparents = Boolean(drag.subsection && parent)
+      && before.sections.find((candidate) => candidate.id === drag.section)?.parent !== parent;
+    if (order === before.slides && !joins && !reparents) return;
     const ids = order.map((slide) => slide.id);
     this.store.commit((deck) => {
       pinSections(deck);
       const byId = new Map(deck.slides.map((slide) => [slide.id, slide]));
       deck.slides = ids.map((id) => byId.get(id)!);
       if (!drag.section && section) adoptSection(deck, drag.ids, section);
+      if (drag.subsection && parent) reparentSubsection(deck, drag.section!, parent);
       pruneSections(deck);
     }, {
-      label: drag.section ? 'Move section' : drag.ids.size > 1 ? `Move ${drag.ids.size} slides` : 'Move slide',
+      label: drag.subsection ? 'Move subsection' : drag.section ? 'Move section' : drag.ids.size > 1 ? `Move ${drag.ids.size} slides` : 'Move slide',
     });
     this.store.setSlideSelection(drag.ids, drag.grabbed);
   }
@@ -1148,6 +1245,7 @@ export class SlideRail {
       'separator',
       { label: 'Add slide below', action: () => this.addSlide() },
       { label: 'Start a section here', action: () => this.addSectionAtActive() },
+      { label: 'Start a subsection here', action: () => this.addSubsectionAtActive() },
       { label: 'Duplicate', action: () => this.duplicateSlide() },
       'separator',
       { label: 'Delete', action: () => this.deleteSlide() },
@@ -1310,14 +1408,25 @@ export class SlideRail {
       const r = item.getBoundingClientRect();
       const after = e.clientY >= r.top + r.height / 2;
       const deck = this.store.get().deck;
-      const sections = slideSections(deck);
+      const place = slidePlaces(deck)[index];
       if (drag.section) {
-        // A whole section lands between sections, never inside one.
         const run = sectionRuns(deck).find((candidate) => index >= candidate.start && index <= candidate.end)!;
-        this.moveSlides(drag, after ? run.end + 1 : run.start, null);
+        if (!drag.subsection) {
+          // A whole section lands between sections, never inside one.
+          this.moveSlides(drag, after ? run.end + 1 : run.start, null);
+          return;
+        }
+
+        // A subsection lands between subsections, after the section's own
+        // slides, and needs a section to be in.
+        if (!run.section) return;
+
+        const part = run.parts!.find((candidate) => index >= candidate.start && index <= candidate.end)!;
+        this.moveSlides(drag, after || !part.section ? part.end + 1 : part.start, null, run.section.id);
         return;
       }
-      this.moveSlides(drag, after ? index + 1 : index, sections[index]);
+
+      this.moveSlides(drag, after ? index + 1 : index, place.subsection ?? place.section);
     });
   }
 

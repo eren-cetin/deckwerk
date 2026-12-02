@@ -2266,6 +2266,10 @@ button.primary:hover:not(:disabled) { background: rgb(122 162 247 / 22%); }
   user-select: none;
 }
 .rail-section:first-child { margin-top: 0; }
+/* A subsection's header sits in under its section's, in a lighter voice. */
+.rail-subsection { min-height: 24px; margin: 2px 8px 4px 22px; font-weight: 500; letter-spacing: 0; }
+.rail-subsection .rail-section-name { text-transform: none; }
+.rail-subsection .rail-section-rename { font-weight: 500; }
 .rail-section:hover { background: var(--panel-2); border-color: var(--line); }
 .rail-section.selected { background: rgb(122 162 247 / 7%); border-color: rgb(122 162 247 / 55%); }
 .rail-section.dragging { opacity: .4; }

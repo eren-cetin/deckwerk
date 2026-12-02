@@ -726,7 +726,8 @@ async function performOp(
     }
     case 'section fold': {
       // With no section yet, + Section starts one at the current slide and
-      // Escape keeps its default name; otherwise a section folds and unfolds.
+      // Escape keeps its default name; then + Subsection does the same inside
+      // it; after that the section and its subsection fold and unfold.
       // Either way no slide and no word changes.
       const texts = await session.allTexts();
       const slides = () => session.cdp.evaluate<number>(`document.querySelectorAll('#rail .rail-item').length`);
@@ -742,12 +743,32 @@ async function performOp(
         if (!(await session.cdp.evaluate<boolean>(`Boolean(document.querySelector('#rail .rail-section'))`))) {
           flag('routing', '+ Section did not start a section');
         }
-      } else {
+      } else if (!(await session.cdp.evaluate<boolean>(`Boolean(document.querySelector('#rail .rail-subsection'))`))) {
+        // A section but no subsection yet: + Subsection starts one at the
+        // current slide, again keeping its default name.
         const before = await slides();
-        for (let fold = 0; fold < 2; fold++) {
-          await session.cdp.evaluate(`(() => { document.querySelector('#rail .rail-section-toggle').click(); return true; })()`);
-          await wait(80);
+        await session.cdp.evaluate(`(() => {
+          [...document.querySelectorAll('#rail .rail-actions button')].find((b) => b.textContent === '+ Subsection').click();
+          return true;
+        })()`);
+        await wait(120);
+        await session.key('Escape', 27);
+        await wait(80);
+        if (!(await session.cdp.evaluate<boolean>(`Boolean(document.querySelector('#rail .rail-subsection'))`))) {
+          flag('routing', '+ Subsection did not start a subsection');
         }
+
+        if ((await slides()) !== before) flag('routing', 'starting a subsection lost rail rows');
+      } else {
+        // Fold and unfold the section, then its subsection.
+        const before = await slides();
+        for (const toggle of ['.rail-section-toggle', '.rail-subsection .rail-section-toggle']) {
+          for (let fold = 0; fold < 2; fold++) {
+            await session.cdp.evaluate(`(() => { document.querySelector('#rail ${toggle}').click(); return true; })()`);
+            await wait(80);
+          }
+        }
+
         if ((await slides()) !== before) flag('routing', 'folding and unfolding a section lost rail rows');
       }
       const after = await session.allTexts();

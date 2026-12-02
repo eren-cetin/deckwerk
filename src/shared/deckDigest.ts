@@ -1,4 +1,4 @@
-import { slideSections } from './sections.js';
+import { slidePlaces } from './sections.js';
 import type { Deck, Slide, SlideElement } from './deck.js';
 import { isTitleLayout, layoutChoices, resolveLayoutMaster } from './layoutMasters.js';
 
@@ -31,6 +31,8 @@ export interface SlideOutline {
   skipped: boolean;
   /** The name of the section the slide is in (see sections.ts); null before the first. */
   section: string | null;
+  /** The name of the subsection of that section the slide is in, if any. */
+  subsection: string | null;
 }
 
 export interface RoleUsage {
@@ -69,7 +71,7 @@ const BODY_CLASSES = ['role-body', 'body'];
 
 export function deckOutline(deck: Deck): SlideOutline[] {
   const names = new Map(deck.sections.map((section) => [section.id, section.name]));
-  const sections = slideSections(deck);
+  const places = slidePlaces(deck);
   return deck.slides.map((slide, index) => ({
     index,
     id: slide.id,
@@ -80,7 +82,8 @@ export function deckOutline(deck: Deck): SlideOutline[] {
     morphFromPrevious: slide.morphFromPrevious ?? false,
     morphDuration: slide.morphDuration ?? 1000,
     skipped: slide.skipped ?? false,
-    section: names.get(sections[index] ?? '') ?? null,
+    section: names.get(places[index].section ?? '') ?? null,
+    subsection: names.get(places[index].subsection ?? '') ?? null,
   }));
 }
 
