@@ -121,8 +121,81 @@ export type TableSelection = {
 };
 
 type TableBorderEdge = 'top' | 'right' | 'bottom' | 'left';
-export type TableBorderPreset = 'none' | 'vertical' | 'horizontal';
-export type TableBorderSettings = { color: string; width: number; drawing: boolean };
+/**
+ * Which lines of the selected cells a border button draws. The sides are the
+ * outline of the selection; `inside-*` are the lines between its cells;
+ * `horizontal` and `vertical` are every line that way, outline included.
+ */
+export type TableBorderPreset =
+  | 'all' | 'outside' | 'inside' | 'none'
+  | 'top' | 'bottom' | 'left' | 'right'
+  | 'inside-horizontal' | 'inside-vertical' | 'horizontal' | 'vertical'
+  | 'top-bottom' | 'left-right';
+
+/** The cell across one side of a cell, if the table has one there. */
+function tableNeighbour(cell: HTMLTableCellElement, side: TableBorderEdge): HTMLTableCellElement | undefined {
+  const row = cell.parentElement as HTMLTableRowElement | null;
+  const table = cell.closest('table');
+  if (!row || !table) return undefined;
+  if (side === 'left') return row.cells[cell.cellIndex - 1];
+  if (side === 'right') return row.cells[cell.cellIndex + 1];
+
+  return table.rows[row.rowIndex + (side === 'top' ? -1 : 1)]?.cells[cell.cellIndex];
+}
+
+/** Whether a preset draws the line on `side` of a cell, given that side is on the selection's outline. */
+function presetDraws(preset: TableBorderPreset, side: TableBorderEdge, outer: boolean): boolean {
+  const flat = side === 'top' || side === 'bottom';
+  switch (preset) {
+    case 'all': return true;
+    case 'outside': return outer;
+    case 'inside': return !outer;
+    case 'inside-horizontal': return !outer && flat;
+    case 'inside-vertical': return !outer && !flat;
+    case 'horizontal': return flat;
+    case 'vertical': return !flat;
+    case 'top-bottom': return outer && flat;
+    case 'left-right': return outer && !flat;
+    case 'none': return false;
+    default: return outer && side === preset;
+  }
+}
+
+const TABLE_BORDER_SIDES = ['top', 'right', 'bottom', 'left'] as const;
+const OPPOSITE_BORDER_SIDE: Record<TableBorderEdge, TableBorderEdge> = {
+  top: 'bottom', right: 'left', bottom: 'top', left: 'right',
+};
+/**
+ * A zero-width explicit border reliably overrides theme.css and keeps each
+ * side independently paintable. (`border-*: none` is also inconsistently
+ * preserved by DOM CSS serializers.)
+ */
+const NO_TABLE_BORDER = '0px solid transparent';
+/** The border colour and width last used, kept between sessions. */
+const TABLE_BORDER_KEY = 'deckwerk.table.border';
+
+function storedTableBorder(): { color: string; width: number } {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(TABLE_BORDER_KEY) ?? 'null') as
+      { color?: unknown; width?: unknown } | null;
+    if (stored && typeof stored.color === 'string' && typeof stored.width === 'number'
+      && /^#[0-9a-f]{3,8}$/i.test(stored.color) && stored.width > 0 && stored.width <= 40) {
+      return { color: stored.color, width: stored.width };
+    }
+  } catch {
+    // Remembering the pen is a convenience; the default still draws.
+  }
+
+  return { color: '#000000', width: 1 };
+}
+export type TableBorderSettings = {
+  color: string;
+  width: number;
+  /** Clicks on cell edges paint them. */
+  drawing: boolean;
+  /** While drawing, edges are painted away rather than in the colour. */
+  erasing: boolean;
+};
 
 /**
  * The editing surface: the slide rendered by the player, with an interaction
@@ -914,7 +987,7 @@ export class EditorCanvas {
   private tableSelection: TableSelection | null = null;
   /** Shared paint used by table border presets and the explicit edge tool. */
   private tableBorderSettingsValue: TableBorderSettings = {
-    color: '#000000', width: 1, drawing: false,
+    ...storedTableBorder(), drawing: false, erasing: false,
   };
   private tableBorderPreview: { cell: HTMLTableCellElement; edge: TableBorderEdge } | null = null;
   /**
@@ -6215,47 +6288,79 @@ export class EditorCanvas {
   setTableBorderSettings(color: string, width: number): void {
     this.tableBorderSettingsValue.color = color || '#000000';
     this.tableBorderSettingsValue.width = Math.round(Math.max(0.25, Math.min(40, width)) * 100) / 100;
+    try {
+      const { color: kept, width: keptWidth } = this.tableBorderSettingsValue;
+      window.localStorage.setItem(TABLE_BORDER_KEY, JSON.stringify({ color: kept, width: keptWidth }));
+    } catch {
+      // See storedTableBorder.
+    }
+
     this.updateTableBorderPreviewPaint();
   }
 
-  setTableBorderDrawing(active: boolean): void {
+  /**
+   * Turn painting single cell edges with the pointer on or off.
+   *
+   * Args:
+   *     active: Whether edges are painted at all.
+   *     erasing: Paint edges away instead of in the border colour.
+   */
+  setTableBorderDrawing(active: boolean, erasing = false): void {
     // The inspector can briefly rerender between a collaboration commit and
     // its echoed DOM patch. Keep the explicit tool state independent of that
     // transient lookup; pointer painting still requires a real table cell.
     const next = active;
-    if (this.tableBorderSettingsValue.drawing === next) return;
+    const erase = active && erasing;
+    if (this.tableBorderSettingsValue.drawing === next && this.tableBorderSettingsValue.erasing === erase) return;
     this.tableBorderSettingsValue.drawing = next;
+    this.tableBorderSettingsValue.erasing = erase;
     const table = this.activeTable();
     table?.classList.toggle('editor-table-border-drawing', next);
     if (!next) this.clearTableBorderPreview();
     this.onTableBorderPaintModeChange?.();
   }
 
+  /**
+   * Draw or remove lines on the selected cells, or on the whole table.
+   *
+   * Several selected cells are a deliberate part of the table. One cell is
+   * only where the caret happens to be, which is how every table is entered,
+   * so it means the whole table. Every preset but `none` adds its lines and
+   * leaves the others as they are.
+   */
   applyTableBorderPreset(preset: TableBorderPreset): void {
     const table = this.activeTable();
     if (!table) return;
     this.setTableBorderDrawing(false);
-    const border = `${this.tableBorderSettingsValue.width}px solid ${this.tableBorderSettingsValue.color}`;
-    for (const cell of table.querySelectorAll<HTMLTableCellElement>('td, th')) {
-      for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
-        // A zero-width explicit border reliably overrides theme.css and keeps
-        // each side independently paintable. (`border-*: none` is also
-        // inconsistently preserved by DOM CSS serializers.)
-        cell.style.setProperty(`border-${edge}`, '0px solid transparent');
-      }
-      if (preset === 'vertical') {
-        cell.style.borderLeft = border;
-        cell.style.borderRight = border;
-      } else if (preset === 'horizontal') {
-        cell.style.borderTop = border;
-        cell.style.borderBottom = border;
+    const chosen = this.selectedTableCells();
+    const cells = chosen.length > 1 ? chosen : [...table.querySelectorAll<HTMLTableCellElement>('td, th')];
+    const region = new Set(cells);
+    for (const cell of cells) {
+      for (const side of TABLE_BORDER_SIDES) {
+        const neighbour = tableNeighbour(cell, side);
+        const outer = !neighbour || !region.has(neighbour);
+        if (preset === 'none') this.setTableBorderLine(cell, side, NO_TABLE_BORDER);
+        else if (presetDraws(preset, side, outer)) this.setTableBorderLine(cell, side, this.tableBorderPen());
       }
     }
-    this.commitTableDom(
-      preset === 'none' ? 'Remove table borders'
-        : preset === 'vertical' ? 'Apply vertical table borders'
-          : 'Apply horizontal table borders',
-    );
+
+    const scope = chosen.length > 1 ? 'cell' : 'table';
+    this.commitTableDom(preset === 'none' ? `Remove ${scope} borders` : `Apply ${scope} borders`);
+  }
+
+  private tableBorderPen(): string {
+    return `${this.tableBorderSettingsValue.width}px solid ${this.tableBorderSettingsValue.color}`;
+  }
+
+  /**
+   * Set one line of the table. Two cells share every line between them, and
+   * where their declarations differ the browser picks one by its own rules
+   * (the wider, else the upper or left cell's), so a line written on one cell
+   * alone shows or not depending on its neighbour. Both sides are written.
+   */
+  private setTableBorderLine(cell: HTMLTableCellElement, side: TableBorderEdge, border: string): void {
+    cell.style.setProperty(`border-${side}`, border);
+    tableNeighbour(cell, side)?.style.setProperty(`border-${OPPOSITE_BORDER_SIDE[side]}`, border);
   }
 
   private clearTableBorderPreview(): void {
@@ -6284,19 +6389,9 @@ export class EditorCanvas {
   }
 
   private paintTableBorderEdge(cell: HTMLTableCellElement, edge: TableBorderEdge): void {
-    const table = cell.closest('table');
-    const row = cell.parentElement as HTMLTableRowElement | null;
-    if (!table || !row) return;
-    const border = `${this.tableBorderSettingsValue.width}px solid ${this.tableBorderSettingsValue.color}`;
-    cell.style.setProperty(`border-${edge}`, border);
-    const opposite: Record<TableBorderEdge, TableBorderEdge> = {
-      top: 'bottom', right: 'left', bottom: 'top', left: 'right',
-    };
-    const neighbour = edge === 'left' ? row.cells[cell.cellIndex - 1]
-      : edge === 'right' ? row.cells[cell.cellIndex + 1]
-        : edge === 'top' ? table.rows[row.rowIndex - 1]?.cells[cell.cellIndex]
-          : table.rows[row.rowIndex + 1]?.cells[cell.cellIndex];
-    neighbour?.style.setProperty(`border-${opposite[edge]}`, border);
+    this.setTableBorderLine(
+      cell, edge, this.tableBorderSettingsValue.erasing ? NO_TABLE_BORDER : this.tableBorderPen(),
+    );
   }
 
   private activeTable(): HTMLTableElement | null {

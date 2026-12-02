@@ -3214,8 +3214,19 @@ button.morph-object-hit.selected-source:hover:not(:disabled) {
 .table-column-buttons { flex-wrap: wrap; }
 .table-column-buttons button { flex: 1 1 calc(50% - 4px); }
 .table-column-buttons button.danger { color: var(--danger); }
-.table-border-buttons { flex-wrap: wrap; }
-.table-border-buttons button { flex: 1 1 calc(50% - 4px); }
+/* Sixteen squares: what to draw on the selected cells, then the two pens. */
+.table-border-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.table-border-buttons button {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0;
+}
+.table-border-scope { margin: 6px 0 0; }
 .table-border-buttons button[aria-pressed="true"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 24%, var(--panel-2));

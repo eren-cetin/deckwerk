@@ -161,7 +161,7 @@ export class Inspector {
   onSetTableBorderColor?: (color: string) => void;
   onSetTableBorderWidth?: (width: number) => void;
   onApplyTableBorderPreset?: (preset: TableBorderPreset) => void;
-  onSetTableBorderDrawing?: (active: boolean) => void;
+  onSetTableBorderDrawing?: (active: boolean, erasing?: boolean) => void;
   onApplyTableCellColor?: (property: 'backgroundColor' | 'color', value: string | null) => void;
   onApplyTableCellTextStyle?: (
     property: 'fontFamily' | 'fontSize' | 'fontWeight' | 'fontStyle'
@@ -1857,7 +1857,7 @@ export class Inspector {
               { clear: { kind: 'none', label: 'Inherited text colour' } },
             ));
             const borderSettings = this.tableBorderSettings?.() ?? {
-              color: '#000000', width: 1, drawing: false,
+              color: '#000000', width: 1, drawing: false, erasing: false,
             };
             const borderPaint = document.createElement('div');
             borderPaint.className = 'compact-field-row table-border-paint';
@@ -1869,17 +1869,31 @@ export class Inspector {
             );
             table.content.appendChild(borderPaint);
             const borders = document.createElement('div');
-            borders.className = 'button-row table-border-buttons';
-            borders.append(
-              button('No borders', () => this.onApplyTableBorderPreset?.('none')),
-              button('Vertical borders', () => this.onApplyTableBorderPreset?.('vertical')),
-              button('Horizontal borders', () => this.onApplyTableBorderPreset?.('horizontal')),
-            );
-            const draw = button('Draw borders', () =>
-              this.onSetTableBorderDrawing?.(!borderSettings.drawing));
-            draw.setAttribute('aria-pressed', String(borderSettings.drawing));
-            borders.appendChild(draw);
-            table.content.appendChild(borders);
+            borders.className = 'table-border-buttons';
+            borders.setAttribute('role', 'group');
+            borders.setAttribute('aria-label', 'Borders');
+            for (const [preset, label] of TABLE_BORDER_PRESETS) {
+              borders.appendChild(tableBorderButton(label, tableBorderIcon(preset), () =>
+                this.onApplyTableBorderPreset?.(preset)));
+            }
+
+            const draw = tableBorderButton('Draw borders', PENCIL_ICON, () =>
+              this.onSetTableBorderDrawing?.(!(borderSettings.drawing && !borderSettings.erasing)));
+            draw.setAttribute('aria-pressed', String(borderSettings.drawing && !borderSettings.erasing));
+            const erase = tableBorderButton('Erase borders', ERASER_ICON, () =>
+              this.onSetTableBorderDrawing?.(!borderSettings.erasing, true));
+            erase.setAttribute('aria-pressed', String(borderSettings.erasing));
+            borders.append(draw, erase);
+            const selection = this.tableSelection?.();
+            const span = selection?.picked?.length
+              ?? (selection ? (Math.abs(selection.rowEnd - selection.row) + 1)
+                * (Math.abs(selection.columnEnd - selection.column) + 1) : 1);
+            const scope = document.createElement('p');
+            scope.className = 'insp-hint table-border-scope';
+            scope.textContent = span > 1
+              ? `Applies to the ${span} selected cells.`
+              : 'Applies to the whole table. Select several cells to change only those.';
+            table.content.append(borders, scope);
             const columns = document.createElement('div');
             columns.className = 'button-row table-column-buttons';
             columns.append(
@@ -3398,6 +3412,55 @@ const ROLE_LABELS: Record<ThemeTypeRole, string> = {
   title: 'Title', heading: 'Heading', body: 'Body', caption: 'Caption', base: 'Base',
 };
 const ROLE_CLASS = /^role-(title|heading|body|caption|base)$/;
+
+/** The border buttons, in the order of their grid, with what each is called. */
+const TABLE_BORDER_PRESETS: ReadonlyArray<readonly [TableBorderPreset, string]> = [
+  ['all', 'All borders'], ['outside', 'Outside borders'], ['inside', 'Inside borders'], ['none', 'No borders'],
+  ['top', 'Top border'], ['bottom', 'Bottom border'], ['left', 'Left border'], ['right', 'Right border'],
+  ['inside-horizontal', 'Inside horizontal borders'], ['inside-vertical', 'Inside vertical borders'],
+  ['horizontal', 'Horizontal borders'], ['vertical', 'Vertical borders'],
+  ['top-bottom', 'Top and bottom borders'], ['left-right', 'Left and right borders'],
+];
+
+const PENCIL_ICON = '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">'
+  + '<path d="M3 15l.8-3.3L12 3.5l2.5 2.5-8.2 8.2L3 15z" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.4" stroke-linejoin="round"/><path d="M10.6 4.9l2.5 2.5" stroke="currentColor" stroke-width="1.4"/></svg>';
+const ERASER_ICON = '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">'
+  + '<path d="M6.5 14.5L3 11l7.5-7.5 4.5 4.5-6.5 6.5h-2zM7 7l4.5 4.5M8 14.5h7" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+
+/**
+ * A two-by-two table with the lines a preset draws set solid and the rest
+ * dotted, so each button shows what it does.
+ */
+function tableBorderIcon(preset: TableBorderPreset): string {
+  const solid = (...presets: TableBorderPreset[]): boolean => presets.includes(preset);
+  const lines: Array<[string, boolean]> = [
+    ['M2.5 2.5h13', solid('all', 'outside', 'top', 'horizontal', 'top-bottom')],
+    ['M2.5 15.5h13', solid('all', 'outside', 'bottom', 'horizontal', 'top-bottom')],
+    ['M2.5 2.5v13', solid('all', 'outside', 'left', 'vertical', 'left-right')],
+    ['M15.5 2.5v13', solid('all', 'outside', 'right', 'vertical', 'left-right')],
+    ['M2.5 9h13', solid('all', 'inside', 'inside-horizontal', 'horizontal')],
+    ['M9 2.5v13', solid('all', 'inside', 'inside-vertical', 'vertical')],
+  ];
+  const draw = ([d, on]: [string, boolean]): string => on
+    ? `<path d="${d}" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>`
+    : `<path d="${d}" stroke="currentColor" stroke-width="1" stroke-dasharray="1 2" opacity=".5"/>`;
+  // Dotted first, so a solid line is never broken where a dotted one crosses it.
+  const ordered = [...lines].sort((a, b) => Number(a[1]) - Number(b[1]));
+  return `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" aria-hidden="true">${ordered.map(draw).join('')}</svg>`;
+}
+
+/** One square of the border grid: an icon, named for assistive tech and on hover. */
+function tableBorderButton(label: string, icon: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.innerHTML = icon;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.addEventListener('click', onClick);
+  return b;
+}
 
 function button(label: string, onClick: () => void, variant = ''): HTMLButtonElement {
   const b = document.createElement('button');

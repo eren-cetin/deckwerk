@@ -240,8 +240,12 @@ describe('text formatting from the inspector controls', () => {
     expect(tableLabels('.text-table-options .field > span')).toEqual([
       'Cell fill', 'Cell text', 'Border color', 'Border width',
     ]);
-    expect(tableLabels('.table-border-buttons button')).toEqual([
-      'No borders', 'Vertical borders', 'Horizontal borders', 'Draw borders',
+    expect([...table.inspectorHost.querySelectorAll('.table-border-buttons button')]
+      .map((node) => node.getAttribute('aria-label'))).toEqual([
+      'All borders', 'Outside borders', 'Inside borders', 'No borders',
+      'Top border', 'Bottom border', 'Left border', 'Right border',
+      'Inside horizontal borders', 'Inside vertical borders', 'Horizontal borders', 'Vertical borders',
+      'Top and bottom borders', 'Left and right borders', 'Draw borders', 'Erase borders',
     ]);
     expect(tableLabels('.table-column-buttons button')).toEqual([
       'Insert before', 'Insert after', 'Delete column',
@@ -1402,6 +1406,86 @@ describe('text formatting from the inspector controls', () => {
     expect(canvas.isEditing()).toBe(true);
   });
 
+  it('applies a table border preset to the selected cells only when several are selected', () => {
+    const { store, canvas, canvasHost, inspectorHost } = setup([
+      textElement('text-1', {
+        html: '<table><tbody><tr><td>A</td><td>B</td></tr>'
+          + '<tr><td>C</td><td>D</td></tr></tbody></table>',
+      }),
+    ]);
+    canvas.beginTextEdit('text-1');
+    const cells = contentOf(canvasHost, 'text-1').querySelectorAll('td');
+    cells[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    cells[1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, metaKey: true, ctrlKey: true }));
+    expect(canvas.tableSelectionInfo()?.picked).toHaveLength(2);
+
+    [...inspectorHost.querySelectorAll<HTMLButtonElement>('.table-border-buttons button')]
+      .find((button) => button.getAttribute('aria-label') === 'Horizontal borders')!.click();
+    const saved = document.createElement('div');
+    saved.innerHTML = textOf(store, 'text-1').html;
+    const [a, b, c, d] = [...saved.querySelectorAll<HTMLTableCellElement>('td')];
+    for (const cell of [a, b]) {
+      expect(cell.style.borderTopStyle).toBe('solid');
+      expect(cell.style.borderBottomStyle).toBe('solid');
+      expect(cell.style.borderLeftStyle).toBe('');
+    }
+
+    // The row below shares the selection's bottom line and keeps its other three sides.
+    for (const cell of [c, d]) {
+      expect(cell.style.borderTopStyle).toBe('solid');
+      expect(cell.style.borderBottomStyle).toBe('');
+      expect(cell.style.borderLeftStyle).toBe('');
+    }
+  });
+
+  it('draws each border preset on the outline or the inside of the selection, both sides of a shared line', () => {
+    const { store, canvas, canvasHost, inspectorHost } = setup([
+      textElement('text-1', {
+        html: '<table><tbody><tr><td>A</td><td>B</td><td>C</td></tr>'
+          + '<tr><td>D</td><td>E</td><td>F</td></tr><tr><td>G</td><td>H</td><td>I</td></tr></tbody></table>',
+      }),
+    ]);
+    canvas.beginTextEdit('text-1');
+    const live = contentOf(canvasHost, 'text-1').querySelectorAll('td');
+    live[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    // A, B, D and E: the upper left two by two.
+    for (const index of [1, 3, 4]) {
+      live[index].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, metaKey: true, ctrlKey: true }));
+    }
+
+    const press = (label: string) => [...inspectorHost.querySelectorAll<HTMLButtonElement>('.table-border-buttons button')]
+      .find((button) => button.getAttribute('aria-label') === label)!.click();
+    /** The sides carrying a visible line, per cell, e.g. "A:tb". */
+    const lines = () => {
+      const saved = document.createElement('div');
+      saved.innerHTML = textOf(store, 'text-1').html;
+      return [...saved.querySelectorAll<HTMLTableCellElement>('td')].map((cell) => cell.textContent
+        + ':' + (['Top', 'Right', 'Bottom', 'Left'] as const)
+        .filter((side) => cell.style[`border${side}Width`] && cell.style[`border${side}Width`] !== '0px')
+        .map((side) => side[0].toLowerCase()).join('')).filter((entry) => !entry.endsWith(':'));
+    };
+    expect(inspectorHost.querySelectorAll('.table-border-buttons button')).toHaveLength(16);
+    expect(inspectorHost.querySelector('.table-border-scope')!.textContent).toContain('4 selected cells');
+
+    press('Inside horizontal borders');
+    expect(lines()).toEqual(['A:b', 'B:b', 'D:t', 'E:t']);
+    press('Right border');
+    // C and F take the same line on their left: it is one line of the table.
+    expect(lines()).toEqual(['A:b', 'B:rb', 'C:l', 'D:t', 'E:tr', 'F:l']);
+    press('No borders');
+    expect(lines()).toEqual([]);
+    press('Outside borders');
+    expect(lines()).toEqual(['A:tl', 'B:tr', 'C:l', 'D:bl', 'E:rb', 'F:l', 'G:t', 'H:t']);
+    press('Inside borders');
+    expect(lines()).toEqual(['A:trbl', 'B:trbl', 'C:l', 'D:trbl', 'E:trbl', 'F:l', 'G:t', 'H:t']);
+
+    // The eraser takes one line away, from both cells that share it.
+    press('Erase borders');
+    expect(canvas.tableBorderSettings()).toMatchObject({ drawing: true, erasing: true });
+    press('Draw borders');
+    expect(canvas.tableBorderSettings()).toMatchObject({ drawing: true, erasing: false });
+  });
+
   it('interactively applies every table border preset and paints one edge', () => {
     const { store, canvas, canvasHost, inspectorHost } = setup([
       textElement('text-1', {
@@ -1418,7 +1502,7 @@ describe('text formatting from the inspector controls', () => {
     });
     const borderButton = (label: string) => [...inspectorHost.querySelectorAll<HTMLButtonElement>(
       '.table-border-buttons button',
-    )].find((button) => button.textContent === label)!;
+    )].find((button) => button.getAttribute('aria-label') === label)!;
     const width = field(inspectorHost, 'Border width').querySelector<HTMLInputElement>('input')!;
     width.value = '3';
     width.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1450,6 +1534,8 @@ describe('text formatting from the inspector controls', () => {
       && cell.style.borderTopWidth === '0px'
       && cell.style.borderBottomWidth === '0px')).toBe(true);
 
+    // A preset adds its lines to what is there, so the vertical ones go first.
+    borderButton('No borders').click();
     borderButton('Horizontal borders').click();
     expect(savedCells().every((cell) =>
       cell.style.borderTopWidth === '3px'

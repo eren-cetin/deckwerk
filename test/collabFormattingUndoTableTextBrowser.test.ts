@@ -146,6 +146,9 @@ describe.skipIf(!electronBinary)('table text formatting and borders in the colla
           && cell.colors.left === 'rgb(29, 125, 69)'
           && cell.colors.right === 'rgb(29, 125, 69)'));
 
+    // A preset adds its lines to what is there, so the vertical ones go first.
+    await editor.click(
+      await session.buttonId('No borders', 'test-no-borders-between'), 'clear borders between presets');
     await editor.click(
       await session.buttonId('Horizontal borders', 'test-horizontal-borders'),
       'horizontal table borders',

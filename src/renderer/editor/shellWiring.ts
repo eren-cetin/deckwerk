@@ -134,7 +134,7 @@ export function wireCanvasInspector(
   inspector.onSetTableBorderWidth = (width) =>
     canvas.setTableBorderSettings(canvas.tableBorderSettings().color, width);
   inspector.onApplyTableBorderPreset = (preset) => canvas.applyTableBorderPreset(preset);
-  inspector.onSetTableBorderDrawing = (active) => canvas.setTableBorderDrawing(active);
+  inspector.onSetTableBorderDrawing = (active, erasing) => canvas.setTableBorderDrawing(active, erasing);
   inspector.onApplyTableCellColor = (property, value) => canvas.applyTableCellColor(property, value);
   inspector.onApplyTableCellTextStyle = (property, value) =>
     canvas.applyTableCellTextStyle(property, value);

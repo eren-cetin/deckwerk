@@ -483,7 +483,7 @@ export class FormattingSession {
   async buttonId(label: string, id: string): Promise<string> {
     const found = await this.editor.evaluate<boolean>(`(() => {
       const button = [...document.querySelectorAll('${PANEL} button')]
-        .find((node) => node.textContent?.trim() === ${JSON.stringify(label)});
+        .find((node) => (node.textContent?.trim() || node.getAttribute('aria-label')) === ${JSON.stringify(label)});
       if (!button) return false;
       button.id = ${JSON.stringify(id)};
       return true;
