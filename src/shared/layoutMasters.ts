@@ -295,7 +295,7 @@ export function syncSlideWithLayoutMaster(
   slide: Slide,
   layout: string,
   master: LayoutMaster,
-  options: { forceBackground?: boolean; replaceStyle?: boolean } = {},
+  options: { forceBackground?: boolean; replaceStyle?: boolean; omitSlots?: ReadonlySet<LayoutSlot> } = {},
 ): void {
   slide.layout = layout;
   const retiredCopies = new Set(slide.elements
@@ -307,6 +307,9 @@ export function syncSlideWithLayoutMaster(
     if (source.type !== 'text' || !source.layoutPlaceholder) continue;
     let target = textForSlot(slide, source.layoutPlaceholder);
     if (!target) {
+      // A slot the author emptied on purpose is not handed back to them.
+      if (options.omitSlots?.has(source.layoutPlaceholder)) continue;
+
       target = structuredClone(source);
       target.id = `text-${slide.id}-${source.layoutPlaceholder}`;
       target.html = promptCopy(source.layoutPlaceholder);
@@ -359,6 +362,29 @@ export function syncSlideWithLayoutMaster(
   } else if (slide.layoutBackgroundInherited === undefined) {
     slide.layoutBackgroundInherited = false;
   }
+}
+
+/**
+ * The slots of a layout that a slide on it has no box for.
+ *
+ * A slide is given every slot when it takes a layout, so a missing one was
+ * deleted by its author.
+ *
+ * Args:
+ *     slide: A slide already on the layout.
+ *     master: That layout's master.
+ *
+ * Returns:
+ *     The slots the master defines and the slide lacks.
+ */
+export function vacatedSlots(slide: Slide, master: LayoutMaster): Set<LayoutSlot> {
+  const vacated = new Set<LayoutSlot>();
+  for (const source of master.elements) {
+    if (source.type !== 'text' || !source.layoutPlaceholder) continue;
+    if (!textForSlot(slide, source.layoutPlaceholder)) vacated.add(source.layoutPlaceholder);
+  }
+
+  return vacated;
 }
 
 /** The layout slot a text box stands in, by its placeholder record or its role class. */

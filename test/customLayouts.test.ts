@@ -186,4 +186,29 @@ describe('using a layout of the deck\'s own', () => {
       .toThrow(/Use freeform, standard, title, layout-two-columns/);
     expect(HtmlAuthoringError).toBeDefined();
   });
+
+  it('leaves out a slot the author deleted when an agent saves that slide again', () => {
+    const deck = parseDeck(emptyDeck('Deck'));
+    deck.customLayouts = [twoColumns()];
+    const blank = {
+      name: 'Columns', notes: '', background: { color: null, image: null },
+      morphFromPrevious: false, layout: 'layout-two-columns', ownBackground: false, nodes: [],
+    };
+    const [first] = slidesFromMeasured(deck, [{ ...blank, id: null } as never]);
+    const slot = (slide: typeof first, name: string) => slide.elements
+      .some((element) => element.type === 'text' && element.layoutPlaceholder === name);
+    // The author deletes the second column's prompt in the editor.
+    first.elements = first.elements.filter((element) => !(element.type === 'text' && element.layoutPlaceholder === 'body-2'));
+    deck.slides = [first];
+
+    // An export of that slide has no box for the slot, and neither does the save.
+    const [again] = slidesFromMeasured(deck, [{ ...blank, id: first.id } as never]);
+    expect(slot(again, 'body')).toBe(true);
+    expect(slot(again, 'body-2')).toBe(false);
+
+    // Naming another layout is asking for that layout's slots, all of them.
+    deck.slides = [{ ...first, layout: 'standard' }];
+    const [switched] = slidesFromMeasured(deck, [{ ...blank, id: first.id } as never]);
+    expect(slot(switched, 'body-2')).toBe(true);
+  });
 });

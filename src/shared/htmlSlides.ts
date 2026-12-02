@@ -20,6 +20,7 @@ import {
   promptCopy,
   slotRoleClass,
   syncSlideWithLayoutMaster,
+  vacatedSlots,
 } from './layoutMasters.js';
 import {
   cssMediaBorder,
@@ -811,9 +812,16 @@ export function slidesFromMeasured(deck: Deck, measured: MeasuredSlide[]): Slide
     // sync below adds them afresh under the same ids, so the ones that came
     // back in with the page go first or every one would be there twice.
     built.elements = built.elements.filter((element) => !element.class.includes('layout-master-element'));
-    syncSlideWithLayoutMaster(built, layout, layoutMaster(deck, layout), {
+    // A saved export has no box for a slot its author deleted from the slide,
+    // which is exactly what a slide new to the layout looks like. The slide
+    // as the deck has it tells the two apart: still on this layout and
+    // without the slot, it stays without it unless the page writes one.
+    const master = layoutMaster(deck, layout);
+    const before = deck.slides.find((candidate) => candidate.id === built.id);
+    syncSlideWithLayoutMaster(built, layout, master, {
       replaceStyle: true,
       forceBackground: !slide.ownBackground,
+      omitSlots: before?.layout === layout ? vacatedSlots(before, master) : undefined,
     });
     stackSlotsBehindContent(built);
     report();
