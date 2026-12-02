@@ -55,6 +55,25 @@ describe('measured nodes become deck objects', () => {
     expect(element?.type === 'text' && element.html).toContain('border:3px solid #ffffff');
   });
 
+  it('makes a box that holds nothing but a table a resizable table, with the widths its columns were given', () => {
+    const table = '<table style="width: 100%"><colgroup><col style="width: 25%"><col style="width: 75%"></colgroup>'
+      + '<thead><tr><th>Model</th><th>FID</th></tr></thead><tbody><tr><td>A</td><td>2.1</td></tr></tbody></table>';
+    const element = elementFromNode(node({ tag: 'div', classes: ['role-caption'], html: ` ${table} ` }), 'table-2', 2);
+    expect(element).toMatchObject({ type: 'text', table: { columnWidths: [25, 75], autoHeight: true } });
+
+    // No widths written: equal columns, counted through a spanning cell.
+    const plain = elementFromNode(node({
+      tag: 'div', html: '<table><tr><td colspan="2">A</td><td>B</td></tr></table>',
+    }), 'table-3', 2);
+    expect(plain).toMatchObject({ table: { columnWidths: [1, 1, 1] } });
+
+    // Prose beside the table, or two tables, is still an ordinary text box.
+    for (const html of [`<p>Results</p>${table}`, `${table}${table}`]) {
+      const mixed = elementFromNode(node({ tag: 'div', html }), 'table-4', 2);
+      expect(mixed?.type === 'text' && mixed.table).toBeUndefined();
+    }
+  });
+
   it('maps a text node, keeping its classes and authored inline style', () => {
     const element = elementFromNode(node({
       tag: 'h1',

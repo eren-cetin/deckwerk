@@ -850,6 +850,42 @@ function stackSlotsBehindContent(slide: Slide): void {
   });
 }
 
+/** How many columns a table's first row spans, from its markup. */
+function tableColumnCount(html: string): number {
+  const firstRow = /<tr\b[^>]*>([\s\S]*?)<\/tr>/i.exec(html)?.[1] ?? '';
+  const columns = [...firstRow.matchAll(/<(?:td|th)\b([^>]*)>/gi)]
+    .reduce((count, cell) => {
+      const span = /\bcolspan\s*=\s*["']?(\d+)/i.exec(cell[1])?.[1];
+      return count + Math.max(1, Number.parseInt(span ?? '1', 10) || 1);
+    }, 0);
+  return Math.max(1, columns);
+}
+
+/**
+ * The column widths of markup that is one table and nothing else.
+ *
+ * Args:
+ *     html: A text box's content.
+ *
+ * Returns:
+ *     Relative widths, one per column: the ones its `<col>`s state when there
+ *     is one for every column, otherwise equal ones. Null when the content
+ *     is not exactly one table.
+ */
+function soleTableWidths(html: string): number[] | null {
+  const text = html.trim();
+  if (!/^<table\b[\s\S]*<\/table>$/i.test(text) || (text.match(/<table\b/gi) ?? []).length !== 1) return null;
+
+  const columns = tableColumnCount(text);
+  const group = /<colgroup\b[^>]*>([\s\S]*?)<\/colgroup>/i.exec(text)?.[1] ?? '';
+  const stated = [...group.matchAll(/<col\b([^>]*)>/gi)].map((col) => Number.parseFloat(
+    /\bwidth\s*:\s*([\d.]+)/i.exec(col[1])?.[1] ?? /\bwidth\s*=\s*["']?([\d.]+)/i.exec(col[1])?.[1] ?? '',
+  ));
+  if (stated.length === columns && stated.every((width) => Number.isFinite(width) && width > 0)) return stated;
+
+  return Array.from({ length: columns }, () => 1);
+}
+
 /** What the browser stamps on a block that the slot's own type and the deck's list rules decide. */
 const SLOT_PROSE_NOISE = [
   'font-family', 'font-size', 'line-height', 'letter-spacing',
@@ -1245,15 +1281,8 @@ export function elementFromNode(
       .split(',')
       .map((value) => Number.parseFloat(value))
       .filter((value) => Number.isFinite(value) && value > 0);
-    if (widths.length === 0) {
-      const firstRow = /<tr\b[^>]*>([\s\S]*?)<\/tr>/i.exec(node.html)?.[1] ?? '';
-      const columns = [...firstRow.matchAll(/<(?:td|th)\b([^>]*)>/gi)]
-        .reduce((count, cell) => {
-          const span = /\bcolspan\s*=\s*["']?(\d+)/i.exec(cell[1])?.[1];
-          return count + Math.max(1, Number.parseInt(span ?? '1', 10) || 1);
-        }, 0);
-      widths = Array.from({ length: Math.max(1, columns) }, () => 1);
-    }
+    if (widths.length === 0) widths = Array.from({ length: tableColumnCount(node.html) }, () => 1);
+
     return {
       ...base,
       type: 'text',
@@ -1281,7 +1310,14 @@ export function elementFromNode(
   }
 
   const noWrap = noWrapFromNode(node, base.style);
-  const tableWidths = (node.dataset.tableWidths ?? '')
+  // A box holding one table and nothing else is a table to whoever looks at
+  // the slide, whether or not the page said so: without the record the editor
+  // draws no column dividers and the table cannot be resized. A layout slot
+  // stays a slot.
+  const soleTable = node.dataset.table === undefined && !node.dataset.layoutSlot
+    ? soleTableWidths(node.html)
+    : null;
+  const tableWidths = soleTable ?? (node.dataset.tableWidths ?? '')
     .split(',')
     .map((value) => Number.parseFloat(value))
     .filter((value) => Number.isFinite(value) && value > 0);
@@ -1306,7 +1342,7 @@ export function elementFromNode(
           : [...base.class, slotRoleClass(node.dataset.layoutSlot)],
       }
       : {}),
-    ...(node.dataset.table === 'true' && tableWidths.length > 0 ? {
+    ...((node.dataset.table === 'true' || soleTable) && tableWidths.length > 0 ? {
       table: {
         columnWidths: tableWidths,
         autoHeight: node.dataset.tableAutoHeight !== 'false',
