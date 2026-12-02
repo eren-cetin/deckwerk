@@ -117,8 +117,11 @@ export function wireCanvasInspector(
     if (canvas.applyTextSelectionColor(value)) return true;
     return false;
   };
+  // Alignment belongs to a cell, never to the words highlighted in it. Left
+  // to the text selection, which declines inside a table, it fell through to
+  // aligning the whole table.
   inspector.onApplyTextSelectionAlignment = (value) =>
-    targetsTableCells()
+    canvas.tableSelectionInfo()
       ? canvas.applyTableCellTextStyle('textAlign', value)
       : canvas.applyTextSelectionAlignment(value);
   inspector.onApplyTextSelectionListStyle = (style) =>

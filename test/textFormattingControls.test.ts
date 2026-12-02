@@ -1438,6 +1438,55 @@ describe('text formatting from the inspector controls', () => {
     }
   });
 
+  it('aligns only the selected table cells, bold text in them included, and leaves the box alone', () => {
+    const { store, canvas, canvasHost, inspectorHost } = setup([
+      textElement('text-1', {
+        html: '<table><tbody><tr><td>A</td><td style="text-align: left"><b style="text-align: left">B</b></td></tr>'
+          + '<tr><td>C</td><td>D</td></tr></tbody></table>',
+      }),
+    ]);
+    const before = textOf(store, 'text-1').align;
+    canvas.beginTextEdit('text-1');
+    const live = contentOf(canvasHost, 'text-1').querySelectorAll('td');
+    live[1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    live[3].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, metaKey: true, ctrlKey: true }));
+    inspectorHost.querySelector<HTMLButtonElement>('.align-button[aria-label="Align right"]')!.click();
+
+    const saved = document.createElement('div');
+    saved.innerHTML = textOf(store, 'text-1').html;
+    const [a, b, c, d] = [...saved.querySelectorAll<HTMLTableCellElement>('td')];
+    expect([a, b, c, d].map((cell) => cell.style.textAlign)).toEqual(['', 'right', '', 'right']);
+    expect(b.querySelector('b')!.style.textAlign).toBe('');
+    expect(textOf(store, 'text-1').align).toBe(before);
+  });
+
+  it('aligns the cell, not the whole table, while words inside the cell are highlighted', () => {
+    const { store, canvas, canvasHost, inspectorHost } = setup([
+      textElement('text-1', {
+        html: '<table><tbody><tr><td>Alpha</td><td>Beta</td></tr><tr><td>C</td><td>D</td></tr></tbody></table>',
+      }),
+    ]);
+    const before = textOf(store, 'text-1').align;
+    canvas.beginTextEdit('text-1');
+    const cell = contentOf(canvasHost, 'text-1').querySelectorAll('td')[1];
+    cell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    // A double-click or a drag inside the cell leaves a word highlighted.
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(canvas.hasExpandedTextSelection()).toBe(true);
+    expect(canvas.tableSelectionInfo()).toMatchObject({ row: 0, column: 1 });
+
+    inspectorHost.querySelector<HTMLButtonElement>('.align-button[aria-label="Align right"]')!.click();
+    const saved = document.createElement('div');
+    saved.innerHTML = textOf(store, 'text-1').html;
+    expect([...saved.querySelectorAll<HTMLTableCellElement>('td')].map((td) => td.style.textAlign))
+      .toEqual(['', 'right', '', '']);
+    expect(textOf(store, 'text-1').align).toBe(before);
+  });
+
   it('draws each border preset on the outline or the inside of the selection, both sides of a shared line', () => {
     const { store, canvas, canvasHost, inspectorHost } = setup([
       textElement('text-1', {
