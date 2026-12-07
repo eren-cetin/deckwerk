@@ -55,6 +55,8 @@ For JavaScript (a live chart, a demo) write a self-contained page, then
 `slide-agent web add . chart.html --size 1680x620` and paste the printed
 `<div data-element="web" …>` beside a normal title; no network on stage.
 A data chart: paste the editable plot `slide-agent plot . spec.json` prints.
+Maths is always LaTeX in the text, `$…$` inline or `$$…$$` displayed (`\$` is a
+dollar): never sub/superscripts, Unicode symbols, placed boxes or a picture.
 
 ## 3. Put it in the deck
 
@@ -66,7 +68,6 @@ replaces that slide, so start each *new* slide from a fresh file. To **replace a
 its id (from `inspect --html-body`) onto your `<section>` before applying.
 To delete or reorder slides, `slide-agent inspect . --html --slide 8,9 >
 edit/work.html`, then remove or reorder the `<section>`s there and save.
-
 Check apply's `changes`: a `deleted` you did not intend means undo in the editor.
 
 ## 4. Check and iterate
@@ -79,6 +80,5 @@ browser, that is a DeckWerk bug: say so rather than working around it.
 
 ## About this file
 
-DeckWerk regenerates this `AGENTS.md` when the deck opens. Delete the
-generated marker on its first line to keep a custom copy. Longer references,
-if you ever need them: `slide-agent docs`.
+DeckWerk regenerates this `AGENTS.md` when the deck opens; delete the marker on
+its first line to keep a custom copy. Longer references: `slide-agent docs`.
