@@ -1,7 +1,9 @@
 import type { Deck, MediaEffect, Slide, SlideElement } from '@shared/deck.js';
 import { PLOT_LEGEND_POSITIONS } from '@shared/deck.js';
 import { PLOT_LEGEND_LABELS, plotSeriesColor } from '@shared/plot.js';
-import { captionOf, createCaption, isCaptionable } from '@shared/captions.js';
+import {
+  CAPTION_SIDES, captionOf, createCaption, isCaptionable, setCaptionSide, type CaptionSide,
+} from '@shared/captions.js';
 import {
   applyListStyleToHtml,
   hasList,
@@ -695,9 +697,10 @@ export class Inspector {
   }
 
   /**
-   * Caption: a caption-role text box kept a fixed gap below the picture and
-   * as wide as it (src/shared/captions.ts). New pictures arrive with one;
-   * this switch takes it away or brings it back.
+   * Caption: a caption-role text box kept a fixed gap from the picture
+   * (src/shared/captions.ts). New pictures arrive with one below them; the
+   * switch takes it away or brings it back, and the four squares choose the
+   * side it sits on.
    */
   private captionSection(el: Extract<SlideElement, { type: 'image' | 'video' }>): HTMLElement {
     const section = optionSection('Caption', 'media-caption-options');
@@ -717,6 +720,28 @@ export class Inspector {
         }
       }, { label: on ? 'Add caption' : 'Remove caption' });
     }));
+    if (!attached) return section.section;
+
+    const current = attached.captionSide ?? 'bottom';
+    const sides = document.createElement('div');
+    sides.className = 'icon-button-grid caption-side-buttons';
+    sides.setAttribute('role', 'group');
+    sides.setAttribute('aria-label', 'Caption position');
+    for (const side of CAPTION_SIDES) {
+      const square = iconGridButton(CAPTION_SIDE_LABELS[side], captionSideIcon(side), () => {
+        const index = this.store.get().slideIndex;
+        this.store.commit((deck) => {
+          const slide = deck.slides[index];
+          const media = slide?.elements.find((candidate) => candidate.id === el.id);
+          const caption = slide && media ? captionOf(slide.elements, media.id) : null;
+          if (media && caption && isCaptionable(media)) setCaptionSide(media, caption, side, deck);
+        }, { label: CAPTION_SIDE_LABELS[side] });
+      });
+      square.setAttribute('aria-pressed', String(side === current));
+      sides.appendChild(square);
+    }
+
+    section.content.appendChild(sides);
     return section.section;
   }
 
@@ -1869,18 +1894,18 @@ export class Inspector {
             );
             table.content.appendChild(borderPaint);
             const borders = document.createElement('div');
-            borders.className = 'table-border-buttons';
+            borders.className = 'icon-button-grid table-border-buttons';
             borders.setAttribute('role', 'group');
             borders.setAttribute('aria-label', 'Borders');
             for (const [preset, label] of TABLE_BORDER_PRESETS) {
-              borders.appendChild(tableBorderButton(label, tableBorderIcon(preset), () =>
+              borders.appendChild(iconGridButton(label, tableBorderIcon(preset), () =>
                 this.onApplyTableBorderPreset?.(preset)));
             }
 
-            const draw = tableBorderButton('Draw borders', PENCIL_ICON, () =>
+            const draw = iconGridButton('Draw borders', PENCIL_ICON, () =>
               this.onSetTableBorderDrawing?.(!(borderSettings.drawing && !borderSettings.erasing)));
             draw.setAttribute('aria-pressed', String(borderSettings.drawing && !borderSettings.erasing));
-            const erase = tableBorderButton('Erase borders', ERASER_ICON, () =>
+            const erase = iconGridButton('Erase borders', ERASER_ICON, () =>
               this.onSetTableBorderDrawing?.(!borderSettings.erasing, true));
             erase.setAttribute('aria-pressed', String(borderSettings.erasing));
             borders.append(draw, erase);
@@ -3451,8 +3476,34 @@ function tableBorderIcon(preset: TableBorderPreset): string {
   return `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" aria-hidden="true">${ordered.map(draw).join('')}</svg>`;
 }
 
-/** One square of the border grid: an icon, named for assistive tech and on hover. */
-function tableBorderButton(label: string, icon: string, onClick: () => void): HTMLButtonElement {
+const CAPTION_SIDE_LABELS: Record<CaptionSide, string> = {
+  top: 'Caption above',
+  bottom: 'Caption below',
+  left: 'Caption on the left',
+  right: 'Caption on the right',
+};
+
+/** A picture frame with two lines of caption on the side the button chooses. */
+function captionSideIcon(side: CaptionSide): string {
+  const frames: Record<CaptionSide, string> = {
+    top: 'M2.5 7.5h13v8h-13z',
+    bottom: 'M2.5 2.5h13v8h-13z',
+    left: 'M8.5 2.5h7v13h-7z',
+    right: 'M2.5 2.5h7v13h-7z',
+  };
+  const lines: Record<CaptionSide, string> = {
+    top: 'M2.5 2.5h13M2.5 5h9',
+    bottom: 'M2.5 13h13M2.5 15.5h9',
+    left: 'M2.5 7.5h4M2.5 10.5h4',
+    right: 'M11.5 7.5h4M11.5 10.5h4',
+  };
+  return '<svg viewBox="0 0 18 18" width="18" height="18" fill="none" aria-hidden="true">'
+    + `<path d="${frames[side]}" stroke="currentColor" stroke-width="1" opacity=".5"/>`
+    + `<path d="${lines[side]}" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>`;
+}
+
+/** One square of an icon grid: an icon, named for assistive tech and on hover. */
+function iconGridButton(label: string, icon: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
   b.innerHTML = icon;

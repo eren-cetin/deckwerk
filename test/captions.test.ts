@@ -3,10 +3,13 @@ import {
   CAPTION_GAP,
   captionOf,
   createCaption,
+  captionSideOf,
   remapCaptions,
+  setCaptionSide,
   syncCaptions,
 } from '../src/shared/captions.js';
 import { emptyDeck, type SlideElement } from '../src/shared/deck.js';
+import { slideToHtml } from '../src/shared/htmlSlides.js';
 
 /**
  * Figure captions: where a new one goes, how it keeps to its picture, and
@@ -93,5 +96,88 @@ describe('copying captions', () => {
     remapCaptions(copies, new Map([['image-1', 'image-9']]));
     expect(copies[0]).toMatchObject({ captionFor: 'image-9' });
     expect('captionFor' in copies[1]).toBe(false);
+  });
+});
+
+describe('a caption\u2019s side', () => {
+  const deck = emptyDeck('Captions');
+  const pair = (overrides: Partial<SlideElement> = {}) => {
+    const picture = image(overrides);
+    return { picture, caption: createCaption(picture, deck) };
+  };
+
+  it('puts the caption above the picture at its width, keeping the caption\u2019s height', () => {
+    const { picture, caption } = pair();
+    const h = caption.h;
+    setCaptionSide(picture, caption, 'top', deck);
+    expect(caption).toMatchObject({
+      captionSide: 'top', x: 200, y: 100 - CAPTION_GAP - h, w: 800, h, valign: 'bottom',
+    });
+  });
+
+  it('puts the caption beside the picture at its height, with a width of its own', () => {
+    const { picture, caption } = pair({ x: 600 });
+    setCaptionSide(picture, caption, 'right', deck);
+    expect(caption).toMatchObject({
+      captionSide: 'right', x: 600 + 800 + CAPTION_GAP, y: 100, w: 400, h: 500, valign: 'middle',
+    });
+
+    // Opposite sides keep the width the author chose.
+    caption.w = 300;
+    setCaptionSide(picture, caption, 'left', deck);
+    expect(caption).toMatchObject({ captionSide: 'left', x: 600 - CAPTION_GAP - 300, y: 100, w: 300, h: 500 });
+  });
+
+  it('goes back below as an unset side, one line tall again', () => {
+    const { picture, caption } = pair();
+    const h = caption.h;
+    setCaptionSide(picture, caption, 'left', deck);
+    setCaptionSide(picture, caption, 'bottom', deck);
+    expect(caption.captionSide).toBeUndefined();
+    expect(caption).toMatchObject({ x: picture.x, y: picture.y + 500 + CAPTION_GAP, w: 800, h, valign: 'top' });
+  });
+
+  it('moves the picture when the canvas has no room on that side', () => {
+    const { picture, caption } = pair({ x: 0, y: 0 });
+    setCaptionSide(picture, caption, 'top', deck);
+    expect(picture.y).toBe(caption.h + CAPTION_GAP);
+    expect(caption.y).toBe(0);
+    setCaptionSide(picture, caption, 'left', deck);
+    expect(picture.x).toBe(caption.w + CAPTION_GAP);
+    expect(caption.x).toBe(0);
+  });
+
+  it('follows the picture on its side when the picture is moved or resized', () => {
+    const { picture, caption } = pair();
+    setCaptionSide(picture, caption, 'right', deck);
+    const deckWith = (elements: SlideElement[]) => {
+      const made = emptyDeck('Captions');
+      made.slides[0].elements = elements;
+      return made;
+    };
+    const before = deckWith([picture, caption]);
+    const after = deckWith([{ ...picture, x: 40, y: 60, h: 300 }, caption]);
+    expect(captionOf(syncCaptions(before, after).slides[0].elements, 'image-1'))
+      .toMatchObject({ x: 40 + 800 + CAPTION_GAP, y: 60, w: caption.w, h: 300 });
+  });
+
+  it('reads the side a page laid a figure\u2019s caption out on', () => {
+    const media = { x: 200, y: 300, w: 600, h: 400 };
+    expect(captionSideOf(media, { x: 230, y: 760, w: 500, h: 40 })).toBe('bottom');
+    expect(captionSideOf(media, { x: 200, y: 240, w: 600, h: 40 })).toBe('top');
+    expect(captionSideOf(media, { x: 820, y: 450, w: 300, h: 80 })).toBe('right');
+    expect(captionSideOf(media, { x: 0, y: 450, w: 180, h: 80 })).toBe('left');
+  });
+
+  it('says its side in the page an agent edits, and not when it is below', () => {
+    const { picture, caption } = pair({ x: 600 });
+    const html = () => {
+      const made = emptyDeck('Captions');
+      made.slides[0].elements = [picture, caption];
+      return slideToHtml(made.slides[0], made.canvas);
+    };
+    expect(html()).not.toContain('data-caption-side');
+    setCaptionSide(picture, caption, 'right', deck);
+    expect(html()).toContain('data-caption-side="right"');
   });
 });

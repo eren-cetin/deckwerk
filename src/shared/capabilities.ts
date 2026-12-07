@@ -61,7 +61,7 @@ export function capabilities(): Capability[] {
         'html may contain inline markup: <b>, <i>, <br>, <span>.',
         'paragraphSpacing (px) sets the gap between paragraphs and between bullets; unset keeps the theme default.',
         'Margins, padding and indents on the paragraphs inside a text box are dropped on apply, with a warning: nobody can see or change them in the editor. Put text first in a column and the picture or table below it rather than pushing text down with a margin.',
-        'A figure caption is a role-caption text box with captionFor (data-caption-for in HTML) naming its picture or video; the editor keeps it 16px below the media at its width.',
+        'A figure caption is a role-caption text box with captionFor (data-caption-for in HTML) naming its picture or video; the editor keeps it 16px from the media, below it at its width unless captionSide (data-caption-side: top, bottom, left, right) says another side. A <figcaption> written before or beside its picture lands on that side.',
         'A layout slot’s text box is painted behind the slide’s pictures, captions, tables and plots whatever order the page wrote them in, so a click on a figure selects the figure.',
         'Write a captioned picture as <figure><img><figcaption>…</figcaption></figure> (one picture, one figcaption): the caption is attached for you and takes the theme’s caption type. Do not put a caption in a body slot or set its size.',
         "align sets the horizontal setting of the type — 'left', 'center', 'right' or 'justify'.",

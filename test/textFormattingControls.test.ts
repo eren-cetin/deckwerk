@@ -1730,6 +1730,39 @@ describe('text formatting from the inspector controls', () => {
     expect(caption()).toBeUndefined();
   });
 
+  it('moves a picture\u2019s caption to the side its square names', () => {
+    const picture = {
+      id: 'image-1', type: 'image', x: 200, y: 100, w: 800, h: 500, rot: 0, z: 1, opacity: 1,
+      class: [], style: {}, src: 'assets/figure.png', fit: 'contain', alt: '', sourceBox: null,
+    } as SlideElement;
+    const { store, inspectorHost } = setup([picture]);
+    const squares = () => [...inspectorHost.querySelectorAll<HTMLButtonElement>('.caption-side-buttons button')];
+    const pressed = () => squares().filter((square) => square.getAttribute('aria-pressed') === 'true')
+      .map((square) => square.getAttribute('aria-label'));
+    const caption = () => store.slide!.elements.find((element) =>
+      element.type === 'text' && element.captionFor === 'image-1');
+
+    // No caption, no sides to choose from.
+    expect(squares()).toHaveLength(0);
+    const toggle = field(inspectorHost, 'Show caption').querySelector<HTMLInputElement>('input')!;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(squares().map((square) => square.getAttribute('aria-label')))
+      .toEqual(['Caption above', 'Caption below', 'Caption on the left', 'Caption on the right']);
+    expect(pressed()).toEqual(['Caption below']);
+
+    squares()[3].click();
+    expect(caption()).toMatchObject({ captionSide: 'right', x: 1016, y: 100, h: 500 });
+    expect(pressed()).toEqual(['Caption on the right']);
+
+    squares()[0].click();
+    expect(caption()).toMatchObject({ captionSide: 'top', x: 200, w: 800 });
+    expect(caption()!.y + caption()!.h + 16).toBe(100);
+
+    store.undo();
+    expect(caption()).toMatchObject({ captionSide: 'right', x: 1016 });
+  });
+
   it('switches a box between capitals and the case it was typed in', () => {
     const { store, canvasHost, inspectorHost } = setup([
       textElement('text-1', {

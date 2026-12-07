@@ -216,6 +216,25 @@ describe('compiling a standalone page onto the deck’s theme', () => {
     expect(caption.style['font-size']).toBeUndefined();
     expect(caption.overrides).toBeUndefined();
   });
+  it('keeps a figcaption on the side of the picture the page laid it out on', () => {
+    const picture = {
+      ...node('img', [], {}, { figureMedia: '0' }),
+      rect: { x: 200, y: 300, w: 600, h: 400 }, attrs: { src: 'assets/a.png' },
+    };
+    const captioned = (rect: { x: number; y: number; w: number; h: number }, dataset = {}) => {
+      const words = { ...node('figcaption', [], {}, { figureCaption: '0', ...dataset }), rect };
+      const [slide] = slidesFromMeasured(themedDeck(), [page(true, [picture, words])]);
+      return slide.elements.find((element) => element.type === 'text') as TextEl;
+    };
+    expect(captioned({ x: 200, y: 240, w: 600, h: 40 }))
+      .toMatchObject({ captionSide: 'top', x: 200, y: 300 - CAPTION_GAP - 40, w: 600, h: 40 });
+    expect(captioned({ x: 830, y: 460, w: 280, h: 80 }))
+      .toMatchObject({ captionSide: 'right', x: 800 + CAPTION_GAP, y: 300, w: 280, h: 400 });
+    // A side the box names outranks where the page happened to put it.
+    expect(captioned({ x: 230, y: 760, w: 500, h: 40 }, { captionSide: 'top' }))
+      .toMatchObject({ captionSide: 'top', y: 300 - CAPTION_GAP - 40 });
+    expect(captioned({ x: 230, y: 760, w: 500, h: 40 }).captionSide).toBeUndefined();
+  });
   it('says so when a page of its own names no layout, or captions a picture with loose text', () => {
     const picture = { ...node('img', [], {}), rect: { x: 200, y: 300, w: 600, h: 400 }, attrs: { src: 'assets/a.png' } };
     const under = { ...node('p', ['role-caption'], {}), rect: { x: 200, y: 716, w: 600, h: 40 } };

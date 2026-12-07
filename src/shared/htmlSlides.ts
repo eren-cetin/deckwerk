@@ -5,7 +5,7 @@ import { ZodError } from 'zod';
 import { authoredTypeWarnings, settleAuthoredType, type AuthoredTypeFinding } from './authoredTextRoles.js';
 import { fitAutoTextElement } from './autoFit.js';
 import { THEME_TEXT_PROPERTIES, stripStyleProperties } from './themes.js';
-import { captionPlacement, isCaptionable } from './captions.js';
+import { CAPTION_SIDES, captionPlacement, captionSideOf, isCaptionable, type CaptionSide } from './captions.js';
 import { KATEX_AUTO_RENDER_JS, KATEX_CSS, KATEX_JS } from './katexInline.js';
 import { shapeSvg } from './shapeSvg.js';
 import { plotSvg } from './plotSvg.js';
@@ -1024,7 +1024,13 @@ function attachFigureCaptions(
     const owner = media.get(key);
     if (!owner || !isCaptionable(owner) || caption.type !== 'text' || caption.captionFor) continue;
 
-    Object.assign(caption, captionPlacement(owner), { rot: 0, captionFor: owner.id });
+    // The page says which side by where it laid the caption out, unless the
+    // box names one itself.
+    const side = caption.captionSide ?? captionSideOf(owner, caption);
+    if (side === 'bottom') delete caption.captionSide;
+    else caption.captionSide = side;
+
+    Object.assign(caption, captionPlacement(owner, caption), { rot: 0, captionFor: owner.id });
     if (!caption.class.includes('role-caption')) {
       caption.class = [...caption.class.filter((name) => !/^role-/.test(name)), 'role-caption'];
     }
@@ -1357,6 +1363,8 @@ export function elementFromNode(
       ? { listIndent: Math.max(0, Number.parseFloat(node.dataset.listIndent!)) }
       : {}),
     ...(node.dataset.captionFor?.trim() ? { captionFor: node.dataset.captionFor.trim() } : {}),
+    ...(CAPTION_SIDES.includes(node.dataset.captionSide as CaptionSide) && node.dataset.captionSide !== 'bottom'
+      ? { captionSide: node.dataset.captionSide as CaptionSide } : {}),
   };
 }
 
@@ -1448,6 +1456,8 @@ function elementToHtml(element: SlideElement, build?: TimelineEntry): string {
       ? `data-layout-slot="${element.layoutPlaceholder}"` : '',
     element.type === 'text' && element.captionFor
       ? `data-caption-for="${escape(element.captionFor)}"` : '',
+    element.type === 'text' && element.captionFor && element.captionSide
+      ? `data-caption-side="${element.captionSide}"` : '',
   ].filter(Boolean).join(' ');
 
   switch (element.type) {

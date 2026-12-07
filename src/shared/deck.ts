@@ -218,10 +218,15 @@ const TextElement = BaseElement.extend({
   listIndent: z.number().min(0).optional(),
   /**
    * The picture or video this box captions (src/shared/captions.ts). An
-   * attached caption is kept a fixed gap below its media at the media's
-   * width, and is deleted with it.
+   * attached caption is kept a fixed gap from its media, and is deleted with
+   * it.
    */
   captionFor: Id.optional(),
+  /**
+   * Which side of its media an attached caption sits on. Unset is below.
+   * Above or below it is as wide as the media; beside it, as tall.
+   */
+  captionSide: z.enum(['top', 'bottom', 'left', 'right']).optional(),
   align: z.enum(['left', 'center', 'right', 'justify']).default('left'),
   valign: z.enum(['top', 'middle', 'bottom']).default('top'),
   /** Ordered, non-destructive visual effects. Order is significant. */

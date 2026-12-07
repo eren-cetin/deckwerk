@@ -884,7 +884,8 @@ async function performOp(
     }
     case 'image caption': {
       // Show caption on the picture, nudge the picture, and the caption is
-      // still the standard gap below it; switched off again, it is gone and
+      // still the standard gap below it; moved to the right it keeps to that
+      // side through another nudge; switched off again, it is gone and
       // the census is back where it was.
       const geometry = (selector: string) => session.cdp.evaluate<{ x: number; y: number; w: number; h: number } | null>(`(() => {
         const node = document.querySelector('${selector}');
@@ -923,6 +924,36 @@ async function performOp(
       await session.key('ArrowRight', 39);
       await wait(120);
       await attached('after a nudge');
+
+      // The four squares move it to another side, where it still follows.
+      const beside = async (when: string) => {
+        const [media, text] = [await geometry(picture), await geometry(caption)];
+        if (!media || !text) {
+          flag('routing', `${when}: the picture's caption is missing`);
+          return;
+        }
+
+        if (text.x !== media.x + media.w + 16 || text.y !== media.y || text.h !== media.h) {
+          flag('routing', `${when}: caption at ${JSON.stringify(text)} beside picture ${JSON.stringify(media)}`);
+        }
+      };
+      await session.click(IMAGE);
+      const moved = await session.cdp.evaluate<boolean>(`(() => {
+        const square = document.querySelector('#inspector .caption-side-buttons button[aria-label="Caption on the right"]');
+        square?.click();
+        return !!square;
+      })()`);
+      if (!moved) flag('routing', 'a captioned picture offers no caption sides');
+      await wait(120);
+      if (moved) {
+        await beside('Caption on the right');
+        await session.click(IMAGE);
+        await session.key('ArrowLeft', 37);
+        await wait(120);
+        await beside('after a nudge with the caption beside');
+      }
+
+      await session.click(IMAGE);
       await toggle();
       if (await geometry(caption)) flag('routing', 'switching Show caption off left the caption');
       const after = await session.allTexts();

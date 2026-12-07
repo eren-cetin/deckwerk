@@ -196,7 +196,10 @@ none does. `slide-agent new [--layout <id>]` writes sections that already
 carry the slots. A picture with a caption is written as
 `<figure><img …><figcaption>…</figcaption></figure>`: the caption becomes the
 picture's attached caption box — the one the editor adds under a pasted
-picture — in the theme's caption type, kept under the picture as it moves. A
+picture — in the theme's caption type, kept against the picture as it moves. Write
+the `<figcaption>` before the picture, or lay the figure out as a row, and the
+caption stays above or beside it instead of below (`data-caption-side` on an
+exported caption says which: `top`, `left` or `right`). A
 caption written as a paragraph, or inside a column's slot, is not attached to
 anything. Never push text about with a margin, padding or indent on the
 paragraphs inside a text box: the editor has no control for them, so `apply`
@@ -233,6 +236,13 @@ turns into, not a list of things to opt into.
   measured. The player draws an unstyled table as a plain 1px grid; a
   designed table resets that first (`.results th, .results td { border: 0 }`
   in `theme.css`) and then adds only the rules it wants.
+- **Equations** — write every equation, symbol and formula as LaTeX inside
+  the text it belongs to: `$…$` inline, `$$…$$` for a display equation on its
+  own line, and `\$` for a literal dollar sign. KaTeX renders it in the
+  editor, the player and exports, and the source stays editable. Never build
+  maths from `<sub>`/`<sup>`, Unicode symbols, positioned text boxes, an
+  inline SVG or a picture of an equation. `slide-agent capabilities latex`
+  has a worked example.
 - **Media** — `<img>` and `<video>`. A border, a radius, a circular mask, a
   ring shadow or a backdrop colour on the media *or on a frame that wraps only
   that media* becomes the picture's own, so a framed photograph is one object
