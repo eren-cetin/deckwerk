@@ -34,7 +34,19 @@ export function captureWindowContinuity(win: BrowserWindow): WindowContinuitySta
 }
 
 function continuityOptions(state?: WindowContinuityState): Partial<Rectangle> {
-  return state?.bounds ?? {};
+  if (state?.bounds) return state.bounds;
+  // A fresh window: the default 1600×1000, shrunk to fit and centred in the
+  // work area. Otherwise, on a smaller screen (e.g. XQuartz over ssh -Y), the
+  // window overflows and its title bar ends up off-screen, unreachable.
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1600, area.width);
+  const height = Math.min(1000, area.height);
+  return {
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + Math.round((area.height - height) / 2),
+    width,
+    height,
+  };
 }
 
 /**
@@ -72,6 +84,10 @@ function showWindow(win: BrowserWindow, state?: WindowContinuityState): void {
   if (state?.fullScreen) win.setFullScreen(true);
   else if (state?.maximized) win.maximize();
   win.show();
+  // Opt-in (set by the X11 launcher): open fresh windows maximized. Done after
+  // show() because some X window managers (XQuartz's quartz-wm) ignore a
+  // maximize requested before the window is mapped.
+  if (!state && process.env['DECKWERK_MAXIMIZE'] === '1') win.maximize();
 }
 
 function revealWindow(win: BrowserWindow, state?: WindowContinuityState): void {
