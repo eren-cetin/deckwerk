@@ -1,5 +1,7 @@
 import type { SlideElement, TimelineEntry } from './deck.js';
 import { MORPH_NAME } from './featureNames.js';
+import { completePlotSpec } from './plot.js';
+import { PLOT_EXAMPLES, PLOT_FIELDS, PLOT_SERIES_FIELDS } from './plotReference.js';
 
 /**
  * What this editor can do, as copy-pasteable JSON.
@@ -521,45 +523,29 @@ export function capabilities(): Capability[] {
     },
     {
       id: 'plot',
-      what: 'A line or grouped-bar plot drawn from its own data, in one fixed, quiet style.',
-      when: 'Numbers across a numeric axis or across categories: training curves, sweeps, ablation bars. The plot stays an editable object — a human double-clicks it to change data, colours and axes — so prefer it to a hand-drawn SVG or a screenshot of a chart.',
+      what: 'A line, point or bar plot drawn from its own data, in one fixed, quiet style.',
+      when: 'Any chart of numbers: training curves, sweeps, cost against quality, ablation bars, a stacked breakdown. The plot stays an editable object — a human double-clicks it to change data, colours and axes — so prefer it to a hand-drawn SVG or a picture of a chart.',
       notes: [
         'In an authoring page: `<div data-element="plot" data-plot=\'{"title":"…","xValues":[…],"series":[{"name":"…","values":[…]}]}\' style="width:780px; height:470px;"></div>`. The box needs a width and a height; its CSS box is its geometry like any element. Whatever is inside the div is ignored and redrawn.',
-        '`slide-agent plot [deck] spec.json [--size WxH]` validates a description and prints that markup with the drawing inside it, so the authoring page shows the real plot in a browser.',
-        'Every field but the data has a default: kind "line", legend "top-right", grid and markers on, lineWidth 3, textSize 22. Series without a color take a built-in cycle, and `colors` (title, axis, grid, halo) left out come from the deck theme; an explicit null follows the slide’s own ink instead.',
-        '`xValues` is the shared x column: all numbers gives a numeric axis, any string makes it categories. A bar plot always treats it as categories and starts its y axis at zero.',
-        'Each series’ `values` align with `xValues`; null is a missing sample, which is how series sampled at different x values share one column (the line skips the gap).',
-        '`yMin`/`yMax`/`xMin`/`xMax` pin an axis end; null fits the data to round ticks. `legend` is top-right, top-left, bottom-right, bottom-left or none, and only named series appear in it. `xLabel` and `yLabel` are optional axis titles; state the direction in `title` ("FID (lower is better)") rather than adding a y title.',
+        '`slide-agent plot [deck] spec.json [--size WxH]` validates a description and prints that markup with the drawing inside it, so the authoring page shows the real plot in a browser. `slide-agent plot --help` lists every field with its default.',
+        'A field the plot does not know is an error rather than being dropped, in `data-plot` and in a spec file alike.',
+        'Series without a color take a built-in cycle, and `colors` (title, axis, grid, halo) left out come from the deck theme; an explicit null follows the slide’s own ink instead.',
         'The drawing is laid out for the element box: resizing gives the data more room and leaves the type alone. `textSize` scales every measure at once. Text inherits the slide font.',
+        ...PLOT_EXAMPLES.map((example) => `${example.title}. ${example.when} \`${JSON.stringify(example.spec)}\``),
+        ...PLOT_FIELDS.map((field) => `\`${field.name}\` (${field.accepts}): ${field.does}`),
+        ...PLOT_SERIES_FIELDS.map((field) => `series \`${field.name}\` (${field.accepts}): ${field.does}`),
       ],
       elements: [
         text('cap-plot-title', 'Plots from data, in the deck’s style', TITLE, { class: ['role-title'] }),
-        {
-          id: 'cap-plot-line', type: 'plot', x: 160, y: 320, w: 780, h: 470, rot: 0, z: 2,
-          opacity: 1, class: [], style: {},
-          kind: 'line', title: 'FID (lower is better)', xLabel: 'CFG scale', yLabel: '',
-          xValues: [3, 3.25, 3.5, 3.75, 4, 4.25, 4.5, 4.75, 5],
-          series: [
-            { name: 'baseline', color: '#c9cad1', values: [8.91, null, 8.75, null, 9, null, 9.5, null, 10.05] },
-            { name: 'ours', color: '#2ca300', values: [9.86, 9.44, 9.15, 8.94, 8.88, 8.85, 8.85, 8.89, 8.99] },
-          ],
-          yMin: null, yMax: null, xMin: null, xMax: null,
-          legend: 'top-right', grid: true, markers: true, lineWidth: 3, textSize: 22,
-          colors: { title: '#e7e7e6', axis: '#989ca7', grid: '#22252f', halo: '#0a0b0f' },
-        },
-        {
-          id: 'cap-plot-bar', type: 'plot', x: 980, y: 320, w: 780, h: 470, rot: 0, z: 3,
-          opacity: 1, class: [], style: {},
-          kind: 'bar', title: 'Accuracy by dataset', xLabel: '', yLabel: 'Top-1 (%)',
-          xValues: ['CIFAR', 'ImageNet', 'Places'],
-          series: [
-            { name: 'baseline', color: '#c9cad1', values: [91, 76, 54] },
-            { name: 'ours', color: '#5b6cf5', values: [94, 81, 59] },
-          ],
-          yMin: 0, yMax: 100, xMin: null, xMax: null,
-          legend: 'top-left', grid: true, markers: false, lineWidth: 3, textSize: 22,
-          colors: { title: null, axis: null, grid: null, halo: null },
-        },
+        ...PLOT_EXAMPLES.map((example, index): SlideElement => ({
+          id: `cap-plot-${example.id}`, type: 'plot',
+          x: 160 + (index % 2) * 820, y: 300 + Math.floor(index / 2) * 370, w: 780, h: 350,
+          rot: 0, z: 2 + index, opacity: 1, class: [], style: {},
+          ...completePlotSpec({
+            colors: { title: '#e7e7e6', axis: '#989ca7', grid: '#22252f', halo: '#0a0b0f' },
+            ...example.spec,
+          }),
+        })),
       ],
     },
     {

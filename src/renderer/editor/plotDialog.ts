@@ -3,7 +3,7 @@ import { PLOT_LEGEND_POSITIONS } from '@shared/deck.js';
 import { parseDelimitedRows } from '@shared/paragraphs.js';
 import {
   PLOT_DEFAULT_SIZE, PLOT_LEGEND_LABELS, parsePlotNumber, plotDataFromGrid, plotDelimiter, plotGrid, plotGridFromCells,
-  plotSeriesColor, type PlotGrid,
+  plotHasOwnPoints, plotSeriesColor, plotSeriesStyle, type PlotGrid, type PlotSeriesStyle,
 } from '@shared/plot.js';
 import { plotSvg } from '@shared/plotSvg.js';
 import { effectiveThemeStyle } from '@shared/themes.js';
@@ -105,7 +105,12 @@ export function openPlotDialog(
     );
     const spec: PlotSpec = structuredClone(initial);
     const grid: PlotGrid = plotGrid(spec);
-    const colors: string[] = spec.series.map((series) => series.color);
+    // Everything a series carries besides its name and numbers. The grid
+    // edits only those; the rest has to come back out with them.
+    const styles: PlotSeriesStyle[] = spec.series.map(plotSeriesStyle);
+    // Series with their own x values have no shared column to lay out as a
+    // grid. Their data is left exactly as it is and only the options edit.
+    const ownPoints = plotHasOwnPoints(spec);
     const size = options.size ?? PLOT_DEFAULT_SIZE;
     const theme = effectiveThemeStyle(deck);
 
@@ -130,11 +135,11 @@ export function openPlotDialog(
     preview.setAttribute('aria-label', 'Plot preview');
 
     const insert = button(options.mode === 'insert' ? 'Insert' : 'Apply', true);
-    const current = (): PlotSpec => ({ ...spec, ...plotDataFromGrid(grid, colors) });
+    const current = (): PlotSpec => (ownPoints ? structuredClone(spec) : { ...spec, ...plotDataFromGrid(grid, styles) });
     const refresh = () => {
       const next = current();
       preview.innerHTML = plotSvg(next, size.w, size.h, 'dialog-preview');
-      insert.disabled = next.series.length === 0 || next.xValues.length === 0;
+      insert.disabled = next.series.length === 0 || (!ownPoints && next.xValues.length === 0);
     };
 
     // --- Data grid -------------------------------------------------------
@@ -161,7 +166,7 @@ export function openPlotDialog(
       if (grid.names.length >= MAX_SERIES) return false;
 
       grid.names.push(`Series ${grid.names.length + 1}`);
-      colors.push(plotSeriesColor(colors.length));
+      styles.push({ color: plotSeriesColor(styles.length) });
       for (const row of grid.rows) row.push('');
 
       return true;
@@ -216,8 +221,8 @@ export function openPlotDialog(
           grid.names[column] = input.value;
           refresh();
         });
-        const color = colorField(`Series ${column + 1} colour`, colors[column], (value) => {
-          colors[column] = value ?? plotSeriesColor(column);
+        const color = colorField(`Series ${column + 1} colour`, styles[column].color ?? plotSeriesColor(column), (value) => {
+          styles[column].color = value ?? plotSeriesColor(column);
           refresh();
 
           // Clearing falls back to the cycle; show the swatch it fell back to.
@@ -232,7 +237,7 @@ export function openPlotDialog(
         remove.disabled = grid.names.length <= 1;
         remove.addEventListener('click', () => {
           grid.names.splice(column, 1);
-          colors.splice(column, 1);
+          styles.splice(column, 1);
           for (const row of grid.rows) row.splice(column + 1, 1);
 
           renderGrid();
@@ -278,6 +283,13 @@ export function openPlotDialog(
         remove.disabled = grid.rows.length <= 1;
         remove.addEventListener('click', () => {
           grid.rows.splice(row, 1);
+          // What is written per point goes with its row.
+          for (const style of styles) {
+            style.labels?.splice(row, 1);
+
+            if (Array.isArray(style.hollow)) style.hollow.splice(row, 1);
+          }
+
           renderGrid();
           refresh();
         });
@@ -361,7 +373,15 @@ export function openPlotDialog(
       syncKind();
       refresh();
     });
-    dataPane.append(kindField, heading('Data'), scroller, gridActions);
+    if (ownPoints) {
+      const note = document.createElement('p');
+      note.className = 'plot-grid-hint';
+      note.textContent = 'Each series of this plot has its own x values, which the grid cannot show. '
+        + 'Its data is edited in the page it was written in; everything on the right applies as usual.';
+      dataPane.append(heading('Data'), note);
+    } else {
+      dataPane.append(kindField, heading('Data'), scroller, gridActions);
+    }
 
     // --- Options ---------------------------------------------------------
     const labels = document.createElement('div');

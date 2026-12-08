@@ -5,7 +5,7 @@ import {
 } from '../src/shared/htmlSlides.js';
 import {
   completePlotSpec, defaultPlotSpec, plotDataFromGrid, plotGrid, plotGridFromCells,
-  plotThemeColors,
+  plotSeriesStyle, plotThemeColors,
 } from '../src/shared/plot.js';
 import { formatTick, niceStep, niceTicks, plotSvg } from '../src/shared/plotSvg.js';
 
@@ -207,7 +207,7 @@ describe('plot data', () => {
 
   it('round-trips data through the grid', () => {
     const spec = referenceSpec();
-    const data = plotDataFromGrid(plotGrid(spec), spec.series.map((s) => s.color));
+    const data = plotDataFromGrid(plotGrid(spec), spec.series.map(plotSeriesStyle));
     expect(data.xValues).toEqual(spec.xValues);
     expect(data.series).toEqual(spec.series);
   });
@@ -247,8 +247,8 @@ describe('plot authoring round trip', () => {
       xValues: [1, 2, 3], legend: 'top-right', textSize: 22,
       colors: plotThemeColors(deck),
     });
-    expect(element?.type === 'plot' && element.series[0]).toEqual(
-      { name: 'train', color: '#c9cad1', values: [3, 2, 1] },
+    expect(element?.type === 'plot' && element.series[0]).toMatchObject(
+      { name: 'train', color: '#c9cad1', values: [3, 2, 1], line: 'solid', marker: 'circle' },
     );
     expect(() => parseDeck({ version: 1, slides: [{ id: 's', elements: [element] }] })).not.toThrow();
   });

@@ -1631,9 +1631,15 @@ export function plotDataAttr(spec: PlotSpec): string {
  *     A `<div data-element="plot">` carrying the description and its drawing.
  */
 export function plotAuthoringMarkup(spec: PlotSpec, size: { w: number; h: number }): string {
+  // Clip paths and fill patterns are found by id across the whole page, so
+  // two pasted plots must not share one: name them after what they draw.
+  const text = JSON.stringify(spec);
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+
   return `<div data-element="plot" ${plotDataAttr(spec)}`
     + ` style="width:${size.w}px; height:${size.h}px;">`
-    + `${notAnObject(plotSvg(spec, size.w, size.h))}</div>`;
+    + `${notAnObject(plotSvg(spec, size.w, size.h, `pasted-${hash.toString(36)}`))}</div>`;
 }
 
 /** Read `data-plot`: JSON as written, or URI-encoded JSON. */

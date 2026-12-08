@@ -366,10 +366,57 @@ const WebElement = BaseElement.extend({
   title: z.string().default(''),
 });
 
-/** Where a plot's legend sits inside the plot area; `none` hides it. */
+/**
+ * Where a plot's legend sits. The four corners are inside the plot area;
+ * `top` and `bottom` are a row outside it, which is what a stack of many
+ * segments needs; `none` hides it.
+ */
 export const PLOT_LEGEND_POSITIONS = [
-  'top-right', 'top-left', 'bottom-right', 'bottom-left', 'none',
+  'top-right', 'top-left', 'bottom-right', 'bottom-left', 'top', 'bottom', 'none',
 ] as const;
+
+/** The shapes a point can be marked with; `none` draws the line alone. */
+export const PLOT_MARKERS = ['circle', 'diamond', 'square', 'triangle', 'none'] as const;
+
+/** How a series' line is stroked; `none` leaves only its markers. */
+export const PLOT_LINE_STYLES = ['solid', 'dashed', 'dotted', 'none'] as const;
+
+/** How a bar is filled: `hatch` marks a segment that is not like the others. */
+export const PLOT_BAR_PATTERNS = ['solid', 'hatch'] as const;
+
+/** Where a point's text label sits relative to the point. */
+export const PLOT_LABEL_POSITIONS = ['top', 'right', 'bottom', 'left'] as const;
+
+export const PLOT_AXIS_SCALES = ['linear', 'log'] as const;
+
+/**
+ * One series of a plot: its data, and how its marks are drawn.
+ *
+ * The data is either `values`, one per entry of the plot's shared `xValues`,
+ * or `points`, the series' own `[x, y]` pairs. `points` wins when both are
+ * given, and is what a plot of series sampled at unrelated x values uses.
+ * Everything indexed (`labels`, a `hollow` array) lines up with whichever of
+ * the two the series draws from.
+ */
+export const PlotSeriesSchema = z.object({
+  name: z.string().default(''),
+  color: z.string().default('#5b6cf5'),
+  /** `null` is a missing sample: skipped by a line, absent from a bar. */
+  values: z.array(z.number().nullable()).max(2000).default([]),
+  /** The series' own samples, drawn in the order written. Line plots only. */
+  points: z.array(z.tuple([z.number(), z.number()])).max(2000).nullable().default(null),
+  marker: z.enum(PLOT_MARKERS).default('circle'),
+  /** Outlined instead of filled markers: for all points, or point by point. */
+  hollow: z.union([z.boolean(), z.array(z.boolean()).max(2000)]).default(false),
+  line: z.enum(PLOT_LINE_STYLES).default('solid'),
+  /** Break the line at a missing sample instead of bridging it. */
+  gaps: z.boolean().default(false),
+  /** The fill of this series' bars. */
+  pattern: z.enum(PLOT_BAR_PATTERNS).default('solid'),
+  /** A short text beside each point, in the muted ink; `null` skips one. */
+  labels: z.array(z.string().nullable()).max(2000).default([]),
+  labelPosition: z.enum(PLOT_LABEL_POSITIONS).default('top'),
+});
 
 /**
  * What a plot draws, without the box it is drawn in.
@@ -378,9 +425,17 @@ export const PLOT_LEGEND_POSITIONS = [
  * plot is described on its own: the `data-plot` attribute of an authoring
  * page, the `slide-agent plot` spec file, the plot dialog's working copy.
  * Every field has a default, so `{ "xValues": […], "series": […] }` is a whole plot.
+ *
+ * `x` names the axis the categories or x values run along and `y` the value
+ * axis, whichever way the plot is turned: a horizontal bar plot draws its
+ * `y` axis left to right.
  */
 export const PlotSpecSchema = z.object({
   kind: z.enum(['line', 'bar']).default('line'),
+  /** Bars only: series stack into one bar per category instead of standing side by side. */
+  stacked: z.boolean().default(false),
+  /** Bars only: `horizontal` lists the categories top to bottom. */
+  orientation: z.enum(['vertical', 'horizontal']).default('vertical'),
   title: z.string().default(''),
   xLabel: z.string().default(''),
   yLabel: z.string().default(''),
@@ -389,20 +444,27 @@ export const PlotSpecSchema = z.object({
    * categories. A bar plot always reads it as categories.
    */
   xValues: z.array(z.union([z.number(), z.string()])).max(2000).default([]),
-  /**
-   * One column of y values per series, aligned with `xValues`. `null` is a missing
-   * sample, which is how series sampled at different x values share a column.
-   */
-  series: z.array(z.object({
-    name: z.string().default(''),
-    color: z.string().default('#5b6cf5'),
-    values: z.array(z.number().nullable()).max(2000).default([]),
-  })).max(24).default([]),
+  series: z.array(PlotSeriesSchema).max(24).default([]),
   /** Axis limits; `null` fits the data. */
   yMin: z.number().nullable().default(null),
   yMax: z.number().nullable().default(null),
   xMin: z.number().nullable().default(null),
   xMax: z.number().nullable().default(null),
+  /** `log` needs positive values; the x axis only when it is numeric. */
+  xScale: z.enum(PLOT_AXIS_SCALES).default('linear'),
+  yScale: z.enum(PLOT_AXIS_SCALES).default('linear'),
+  /** The tick values to draw instead of the fitted ones; `null` fits them. */
+  xTicks: z.array(z.number()).max(60).nullable().default(null),
+  yTicks: z.array(z.number()).max(60).nullable().default(null),
+  /** Bars only: write each bar's value (a stack's total) at its end. */
+  totals: z.boolean().default(false),
+  /** How `totals` are written: "17.8 GFLOPs" is one decimal and the suffix " GFLOPs". */
+  valueFormat: z.object({
+    /** Digits after the point; `null` writes the shortest exact form. */
+    decimals: z.number().int().min(0).max(6).nullable().default(null),
+    prefix: z.string().default(''),
+    suffix: z.string().default(''),
+  }).default({}),
   legend: z.enum(PLOT_LEGEND_POSITIONS).default('top-right'),
   grid: z.boolean().default(true),
   markers: z.boolean().default(true),
@@ -626,6 +688,7 @@ export type ShapeEl = z.infer<typeof ShapeElement>;
 export type HtmlEl = z.infer<typeof HtmlElement>;
 export type PlotEl = z.infer<typeof PlotElement>;
 export type PlotSpec = z.infer<typeof PlotSpecSchema>;
+export type PlotSeries = z.infer<typeof PlotSeriesSchema>;
 export type UnsupportedEl = z.infer<typeof UnsupportedElement>;
 export type Slide = z.infer<typeof SlideSchema>;
 export type Comment = z.infer<typeof CommentSchema>;

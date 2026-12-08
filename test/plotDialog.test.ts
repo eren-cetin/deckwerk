@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyDeck, type PlotEl } from '../src/shared/deck.js';
-import { defaultPlotSpec, plotSpecOf } from '../src/shared/plot.js';
+import { completePlotSpec, defaultPlotSpec, plotSpecOf } from '../src/shared/plot.js';
 import { createPlotInsertButton } from '../src/renderer/editor/elementCreation.js';
 import { openPlotDialog } from '../src/renderer/editor/plotDialog.js';
 import { editPlotInDialog, insertPlot, updatePlot } from '../src/renderer/editor/plotEditing.js';
@@ -153,6 +153,42 @@ describe('plot dialog grid', () => {
     expect(markers.querySelector('input')!.disabled).toBe(true);
     actionButton('Insert').click();
     expect((await result)!.kind).toBe('bar');
+  });
+
+  it('leaves the data of a plot with its own points alone and still edits its options', async () => {
+    const deck = emptyDeck('Plots');
+    const initial = completePlotSpec({
+      series: [
+        { name: 'ours', points: [[4, 46], [7, 29]], labels: ['a', 'b'], hollow: [false, true] },
+        { name: 'dense', points: [[24, 12]], marker: 'diamond', line: 'none' },
+      ],
+    }, deck);
+    const result = openPlotDialog(deck, initial, { mode: 'edit' });
+    // No shared x column, so no grid to mis-edit it in.
+    expect(document.querySelector('.plot-grid')).toBeNull();
+    expect(document.querySelector('.plot-dialog-data')?.textContent).toMatch(/own x values/);
+    expect(document.querySelector('.plot-dialog-preview svg')).not.toBeNull();
+    const title = [...document.querySelectorAll<HTMLLabelElement>('.plot-dialog-side .field')]
+      .find((label) => label.querySelector('span')?.textContent === 'Title')!.querySelector('input')!;
+    title.value = 'FID vs. cost';
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    const apply = actionButton('Apply');
+    expect(apply.disabled).toBe(false);
+    apply.click();
+    expect(await result).toEqual({ ...initial, title: 'FID vs. cost' });
+  });
+
+  it('keeps a series\' line and marker style through an edit of its numbers', async () => {
+    const deck = emptyDeck('Plots');
+    const initial = completePlotSpec({
+      xValues: [1, 2],
+      series: [{ name: 'ref', line: 'dashed', marker: 'none', values: [1, 2] }],
+    }, deck);
+    const result = openPlotDialog(deck, initial, { mode: 'edit' });
+    cell(0, 1).value = '5';
+    cell(0, 1).dispatchEvent(new Event('input', { bubbles: true }));
+    actionButton('Apply').click();
+    expect((await result)!.series[0]).toMatchObject({ line: 'dashed', marker: 'none', values: [5, 2] });
   });
 
   it('closes on Escape without a result', async () => {
