@@ -2097,6 +2097,32 @@ export class Inspector {
               if (e.type === 'plot') e.kind = v as 'line';
             }, { label: 'Change plot type' })),
         );
+
+        // How bars are arranged; lines have no arrangement to choose.
+        if (el.kind === 'bar') {
+          data.content.appendChild(
+            segmentedSelectField('Direction', [
+              { value: 'vertical', title: 'Bars stand on the category axis', text: 'Upright' },
+              { value: 'horizontal', title: 'Categories are listed top to bottom', text: 'Sideways' },
+            ], el.orientation, (v) =>
+              this.store.updateSelected((e) => {
+                if (e.type === 'plot') e.orientation = v as 'vertical';
+              }, { label: 'Turn plot bars' })),
+          );
+          data.content.appendChild(
+            checkboxField('Stack the series', el.stacked, (v) =>
+              this.store.updateSelected((e) => {
+                if (e.type === 'plot') e.stacked = v;
+              }, { label: 'Stack plot bars' })),
+          );
+          data.content.appendChild(
+            checkboxField('Totals at the bar ends', el.totals, (v) =>
+              this.store.updateSelected((e) => {
+                if (e.type === 'plot') e.totals = v;
+              }, { label: 'Toggle plot totals' })),
+          );
+        }
+
         wrap.appendChild(data.section);
 
         const series = optionSection('Series', 'plot-series-options');
