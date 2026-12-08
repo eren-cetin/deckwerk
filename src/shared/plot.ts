@@ -292,6 +292,107 @@ export function plotDataFromGrid(
   };
 }
 
+/** The cells a series takes in a points grid: its x, its y, and a label. */
+export const POINT_COLUMNS = ['x', 'y', 'label'] as const;
+
+/**
+ * Lay out a plot whose series have their own points as a grid.
+ *
+ * There is no shared x column to put first, so each series gets three
+ * columns of its own (`POINT_COLUMNS`) and as many rows as it has points:
+ * `rows[r][c * 3 + k]` is cell `k` of series `c`. A series still drawn
+ * against the shared `xValues` is listed as the points it amounts to, since
+ * the grid can hold only one kind of series.
+ *
+ * Args:
+ *     spec: The plot to lay out.
+ *
+ * Returns:
+ *     The grid, and each series' style with whatever it holds per point
+ *     (`hollow` written point by point) lined up with the grid's rows. Labels
+ *     live in the grid, not in the style.
+ */
+export function plotPointsEditing(
+  spec: Pick<PlotSpec, 'xValues' | 'series'>,
+): { grid: PlotGrid; styles: PlotSeriesStyle[] } {
+  const numericX = spec.xValues.every((x) => typeof x === 'number');
+  const samples = spec.series.map((series) => {
+    if (series.points) return series.points.map(([x, y], index) => ({ x, y, index }));
+
+    // Drawn left to right, so listed left to right; text categories have no
+    // place on a number axis and were not drawn in the first place.
+    return numericX
+      ? spec.xValues
+        .map((x, index) => ({ x: x as number, y: series.values[index], index }))
+        .filter((sample): sample is { x: number; y: number; index: number } => typeof sample.y === 'number')
+        .sort((a, b) => a.x - b.x)
+      : [];
+  });
+  const length = Math.max(0, ...samples.map((list) => list.length));
+  return {
+    grid: {
+      names: spec.series.map((series) => series.name),
+      rows: Array.from({ length }, (_, row) => samples.flatMap((list, column) => {
+        const sample = list[row];
+        return sample
+          ? [cellText(sample.x), cellText(sample.y), spec.series[column].labels[sample.index] ?? '']
+          : ['', '', ''];
+      })),
+    },
+    styles: spec.series.map((series, column) => {
+      const { labels: _labels, ...style } = plotSeriesStyle(series);
+      const { hollow } = series;
+      return Array.isArray(hollow)
+        ? { ...style, hollow: samples[column].map((sample) => hollow[sample.index] === true) }
+        : style;
+    }),
+  };
+}
+
+/**
+ * Read a points grid back into plot data.
+ *
+ * A row counts for a series when both its x and its y are numbers; anything
+ * else in those cells leaves that row out of that series.
+ *
+ * Args:
+ *     grid: The cells as edited, three per series (`POINT_COLUMNS`).
+ *     styles: How each series is drawn, by position; a `hollow` array is
+ *         indexed by grid row, as `plotPointsEditing` returns it.
+ *
+ * Returns:
+ *     `series` that each carry `points`, and an empty `xValues`, which such a
+ *     plot does not use.
+ */
+export function plotPointsFromGrid(
+  grid: PlotGrid,
+  styles: Array<PlotSeriesStyle | undefined> = [],
+): Pick<PlotSpec, 'xValues' | 'series'> {
+  const span = POINT_COLUMNS.length;
+  return {
+    xValues: [],
+    series: grid.names.map((name, column) => {
+      const kept = grid.rows.flatMap((row, index) => {
+        const x = parsePlotNumber(row[column * span] ?? '');
+        const y = parsePlotNumber(row[column * span + 1] ?? '');
+        return x === null || y === null
+          ? []
+          : [{ point: [x, y] as [number, number], label: (row[column * span + 2] ?? '').trim(), index }];
+      });
+      const hollow = styles[column]?.hollow;
+      return PlotSeriesSchema.parse({
+        ...styles[column],
+        name,
+        color: styles[column]?.color ?? plotSeriesColor(column),
+        values: [],
+        points: kept.map((row) => row.point),
+        labels: kept.some((row) => row.label) ? kept.map((row) => row.label || null) : [],
+        hollow: Array.isArray(hollow) ? kept.map((row) => hollow[row.index] === true) : hollow ?? false,
+      });
+    }),
+  };
+}
+
 /**
  * Interpret pasted or imported rows as a whole plot grid.
  *

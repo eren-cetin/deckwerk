@@ -155,27 +155,62 @@ describe('plot dialog grid', () => {
     expect((await result)!.kind).toBe('bar');
   });
 
-  it('leaves the data of a plot with its own points alone and still edits its options', async () => {
+  it('edits a plot whose series have their own points, three columns per series', async () => {
     const deck = emptyDeck('Plots');
     const initial = completePlotSpec({
+      title: 'FID vs. cost',
       series: [
-        { name: 'ours', points: [[4, 46], [7, 29]], labels: ['a', 'b'], hollow: [false, true] },
+        { name: 'ours', points: [[4, 46], [7, 29], [10, 21]], labels: ['a', null, 'c'], hollow: [false, true, true] },
         { name: 'dense', points: [[24, 12]], marker: 'diamond', line: 'none' },
       ],
     }, deck);
     const result = openPlotDialog(deck, initial, { mode: 'edit' });
-    // No shared x column, so no grid to mis-edit it in.
-    expect(document.querySelector('.plot-grid')).toBeNull();
-    expect(document.querySelector('.plot-dialog-data')?.textContent).toMatch(/own x values/);
-    expect(document.querySelector('.plot-dialog-preview svg')).not.toBeNull();
-    const title = [...document.querySelectorAll<HTMLLabelElement>('.plot-dialog-side .field')]
-      .find((label) => label.querySelector('span')?.textContent === 'Title')!.querySelector('input')!;
-    title.value = 'FID vs. cost';
-    title.dispatchEvent(new Event('input', { bubbles: true }));
-    const apply = actionButton('Apply');
-    expect(apply.disabled).toBe(false);
-    apply.click();
-    expect(await result).toEqual({ ...initial, title: 'FID vs. cost' });
+    // No shared x column: each series has x, y and label, named under its header.
+    expect(document.querySelector('.plot-grid-corner')?.textContent).toBe('x');
+    const subHeads = [...document.querySelectorAll('.plot-grid thead tr:nth-child(2) th')].map((th) => th.textContent);
+    expect(subHeads.slice(0, 6)).toEqual(['x', 'y', 'label', 'x', 'y', 'label']);
+    expect(document.querySelectorAll('.plot-grid tbody tr')).toHaveLength(3);
+    expect([0, 1, 2, 3, 4, 5].map((column) => cell(0, column).value)).toEqual(['4', '46', 'a', '24', '12', '']);
+    expect(cell(1, 3).value).toBe('');
+    expect(cell(0, 2).getAttribute('aria-label')).toBe('Row 1, ours label');
+    // Points are for lines; there is no type to switch.
+    expect(document.querySelector('.plot-dialog .segment-button[data-value="bar"]')).toBeNull();
+
+    const type = (row: number, column: number, value: string) => {
+      cell(row, column).value = value;
+      cell(row, column).dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    // Change a value, name a point, and give the second series a second point.
+    type(0, 1, '48.5');
+    type(1, 2, 'b');
+    type(1, 3, '30');
+    type(1, 4, '11');
+    expect(document.querySelector('.plot-dialog-preview svg')?.textContent).toContain('b');
+    // The middle point goes, and what was written for it with it.
+    document.querySelector<HTMLButtonElement>('[aria-label="Remove row 2"]')!.click();
+    actionButton('Apply').click();
+    const spec = (await result)!;
+    expect(spec.series[0]).toMatchObject({
+      name: 'ours', points: [[4, 48.5], [10, 21]], labels: ['a', 'c'], hollow: [false, true],
+    });
+    // The row that held the second series' new point was the one removed.
+    expect(spec.series[1]).toMatchObject({ points: [[24, 12]], marker: 'diamond', line: 'none', labels: [] });
+    expect(spec.title).toBe('FID vs. cost');
+  });
+
+  it('grows a points grid by a series and by pasted rows', async () => {
+    const deck = emptyDeck('Plots');
+    const initial = completePlotSpec({ series: [{ name: 'a', points: [[1, 2]] }] }, deck);
+    const result = openPlotDialog(deck, initial, { mode: 'edit' });
+    actionButton('Add series').click();
+    expect(document.querySelectorAll('.plot-grid tbody tr:first-child input')).toHaveLength(6);
+    paste(cell(0, 3), '5\t50\tfirst\n6\t60\n\t70');
+    expect(document.querySelectorAll('.plot-grid tbody tr')).toHaveLength(3);
+    actionButton('Apply').click();
+    const spec = (await result)!;
+    expect(spec.series[0].points).toEqual([[1, 2]]);
+    // A row without an x is not a point.
+    expect(spec.series[1]).toMatchObject({ name: 'Series 2', points: [[5, 50], [6, 60]], labels: ['first', null] });
   });
 
   it('keeps a series\' line and marker style through an edit of its numbers', async () => {

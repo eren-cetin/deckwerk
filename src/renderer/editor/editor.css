@@ -5055,6 +5055,18 @@ button.ghost:hover:not(:disabled) { color: var(--text); background: transparent;
 .plot-grid input[type='text']:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .plot-grid td:first-child input { color: var(--muted); }
 .plot-grid td:first-child input:focus { color: var(--text); }
+/* A points grid has no shared x column to set apart: every series brings its
+   own, so the first column is data like the rest and labels are the quiet one. */
+.plot-grid-points td:first-child input { color: var(--text); }
+.plot-grid-points input[data-part='label'] { color: var(--muted); }
+.plot-grid-points input[data-part='label']:focus { color: var(--text); }
+.plot-grid-points th.plot-grid-corner { text-align: left; font-weight: 400; }
+/* Two header rows cannot both stick to the same top edge; the head sticks as
+   one block instead. */
+.plot-grid-points thead { position: sticky; z-index: 1; top: 0; }
+.plot-grid-points th { position: static; }
+.plot-grid-points th,
+.plot-grid-points td { min-width: 72px; }
 
 .plot-grid-series {
   display: flex;

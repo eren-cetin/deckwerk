@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { PlotSpecSchema, parseDeck, emptyDeck } from '../src/shared/deck.js';
-import { completePlotSpec, plotDataFromGrid, plotGrid, plotProblems, plotSeriesStyle } from '../src/shared/plot.js';
+import {
+  completePlotSpec, plotDataFromGrid, plotGrid, plotPointsEditing, plotPointsFromGrid, plotProblems,
+  plotSeriesStyle,
+} from '../src/shared/plot.js';
 import { checkPlot, parsePlotSize } from '../src/shared/plotAuthoring.js';
 import { fitScale, logTicks } from '../src/shared/plotScale.js';
 import { formatPlotValue, plotSvg } from '../src/shared/plotSvg.js';
@@ -442,6 +445,51 @@ describe('the data grid keeps what it does not show', () => {
     const data = plotDataFromGrid(grid, spec.series.map(plotSeriesStyle));
     expect(data.series[0]).toMatchObject({
       name: 'ref', color: '#abcdef', line: 'dashed', marker: 'diamond', labels: ['a', 'b'], values: [9, 2],
+    });
+  });
+
+  it('lays series with their own points out three columns each, and reads them back unchanged', () => {
+    const spec = completePlotSpec({
+      series: [
+        { name: 'ours', points: [[4, 46], [7, 29], [3, 21]], labels: ['a', null, 'c'], hollow: [false, true, false] },
+        { name: 'dense', points: [[24, 12.4]], marker: 'diamond', line: 'none', hollow: true },
+      ],
+    });
+    const { grid, styles } = plotPointsEditing(spec);
+    expect(grid.names).toEqual(['ours', 'dense']);
+    // In the order written, not sorted: the third point is left of the first.
+    expect(grid.rows).toEqual([
+      ['4', '46', 'a', '24', '12.4', ''],
+      ['7', '29', '', '', '', ''],
+      ['3', '21', 'c', '', '', ''],
+    ]);
+    expect(plotPointsFromGrid(grid, styles)).toEqual({ xValues: [], series: spec.series });
+  });
+
+  it('drops a row without both numbers, together with its label and its hollow flag', () => {
+    const spec = completePlotSpec({
+      series: [{ name: 'a', points: [[1, 1], [2, 2], [3, 3]], labels: ['one', 'two', 'three'], hollow: [true, false, true] }],
+    });
+    const { grid, styles } = plotPointsEditing(spec);
+    grid.rows[1][1] = '';
+    expect(plotPointsFromGrid(grid, styles).series[0]).toMatchObject({
+      points: [[1, 1], [3, 3]], labels: ['one', 'three'], hollow: [true, true],
+    });
+  });
+
+  it('lists a series drawn against the shared x as the points it amounts to', () => {
+    const spec = completePlotSpec({
+      xValues: [3, 1, 2],
+      series: [
+        { name: 'shared', values: [30, 10, null], labels: ['c', 'a', 'b'], hollow: [true, false, false] },
+        { name: 'own', points: [[5, 5]] },
+      ],
+    });
+    const { grid, styles } = plotPointsEditing(spec);
+    // Left to right, as it was drawn, with what belongs to each point.
+    expect(grid.rows.map((row) => row.slice(0, 3))).toEqual([['1', '10', 'a'], ['3', '30', 'c']]);
+    expect(plotPointsFromGrid(grid, styles).series[0]).toMatchObject({
+      points: [[1, 10], [3, 30]], values: [], labels: ['a', 'c'], hollow: [false, true],
     });
   });
 });

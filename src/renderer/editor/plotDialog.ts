@@ -3,7 +3,8 @@ import { PLOT_LEGEND_POSITIONS } from '@shared/deck.js';
 import { parseDelimitedRows } from '@shared/paragraphs.js';
 import {
   PLOT_DEFAULT_SIZE, PLOT_LEGEND_LABELS, parsePlotNumber, plotDataFromGrid, plotDelimiter, plotGrid, plotGridFromCells,
-  plotHasOwnPoints, plotSeriesColor, plotSeriesStyle, type PlotGrid, type PlotSeriesStyle,
+  POINT_COLUMNS, plotHasOwnPoints, plotPointsEditing, plotPointsFromGrid, plotSeriesColor, plotSeriesStyle,
+  type PlotGrid, type PlotSeriesStyle,
 } from '@shared/plot.js';
 import { plotSvg } from '@shared/plotSvg.js';
 import { effectiveThemeStyle } from '@shared/themes.js';
@@ -104,17 +105,24 @@ export function openPlotDialog(
       'plot-dialog', options.mode === 'insert' ? 'Insert plot' : 'Edit plot', cancelDialog,
     );
     const spec: PlotSpec = structuredClone(initial);
-    const grid: PlotGrid = plotGrid(spec);
-    // Everything a series carries besides its name and numbers. The grid
-    // edits only those; the rest has to come back out with them.
-    const styles: PlotSeriesStyle[] = spec.series.map(plotSeriesStyle);
-    // Series with their own x values have no shared column to lay out as a
-    // grid. Their data is left exactly as it is and only the options edit.
+    // Series that share the x column are a grid of one x cell and one cell per
+    // series in every row. Series with their own points have no column to
+    // share, so each gets an x, a y and a label column of its own instead.
     const ownPoints = plotHasOwnPoints(spec);
+    const points = ownPoints ? plotPointsEditing(spec) : null;
+    const grid: PlotGrid = points ? points.grid : plotGrid(spec);
+    // Everything a series carries besides what the grid shows. The grid edits
+    // only names, numbers and labels; the rest has to come back out with them.
+    const styles: PlotSeriesStyle[] = points ? points.styles : spec.series.map(plotSeriesStyle);
+    /** Cells before the first series, and cells per series, in a grid row. */
+    const lead = ownPoints ? 0 : 1;
+    const span = ownPoints ? POINT_COLUMNS.length : 1;
+    const columns = () => lead + grid.names.length * span;
+    const blankRow = () => Array.from({ length: columns() }, () => '');
     const size = options.size ?? PLOT_DEFAULT_SIZE;
     const theme = effectiveThemeStyle(deck);
 
-    if (grid.rows.length === 0) grid.rows.push(['', ...grid.names.map(() => '')]);
+    if (grid.rows.length === 0) grid.rows.push(blankRow());
 
     const body = document.createElement('div');
     body.className = 'plot-dialog-body';
@@ -135,11 +143,15 @@ export function openPlotDialog(
     preview.setAttribute('aria-label', 'Plot preview');
 
     const insert = button(options.mode === 'insert' ? 'Insert' : 'Apply', true);
-    const current = (): PlotSpec => (ownPoints ? structuredClone(spec) : { ...spec, ...plotDataFromGrid(grid, styles) });
+    const current = (): PlotSpec => ({
+      ...spec, ...(ownPoints ? plotPointsFromGrid(grid, styles) : plotDataFromGrid(grid, styles)),
+    });
     const refresh = () => {
       const next = current();
       preview.innerHTML = plotSvg(next, size.w, size.h, 'dialog-preview');
-      insert.disabled = next.series.length === 0 || (!ownPoints && next.xValues.length === 0);
+      insert.disabled = next.series.length === 0 || (ownPoints
+        ? !next.series.some((series) => series.points?.length)
+        : next.xValues.length === 0);
     };
 
     // --- Data grid -------------------------------------------------------
@@ -159,7 +171,7 @@ export function openPlotDialog(
     const addRow = () => {
       if (grid.rows.length >= MAX_ROWS) return false;
 
-      grid.rows.push(['', ...grid.names.map(() => '')]);
+      grid.rows.push(blankRow());
       return true;
     };
     const addSeries = () => {
@@ -167,7 +179,7 @@ export function openPlotDialog(
 
       grid.names.push(`Series ${grid.names.length + 1}`);
       styles.push({ color: plotSeriesColor(styles.length) });
-      for (const row of grid.rows) row.push('');
+      for (const row of grid.rows) row.push(...Array.from({ length: span }, () => ''));
 
       return true;
     };
@@ -175,7 +187,8 @@ export function openPlotDialog(
     /** Write a block of pasted cells into the grid, growing it to fit. */
     const pasteBlock = (cells: string[][], row: number, column: number) => {
       let block = cells;
-      const whole = column === 0 ? plotGridFromCells(cells) : null;
+      // Only a grid with a shared x column can be pasted whole, header and all.
+      const whole = column === 0 && !ownPoints ? plotGridFromCells(cells) : null;
 
       // A block that brings its own header row names the series it covers.
       if (whole && cells[0].slice(1).some((cell) => cell.trim() !== '' && parsePlotNumber(cell) === null)) {
@@ -191,24 +204,31 @@ export function openPlotDialog(
         while (grid.rows.length <= row + r && addRow());
 
         cellsInRow.forEach((cell, c) => {
-          while (grid.names.length < column + c && addSeries());
+          while (columns() <= column + c && addSeries());
 
           const target = grid.rows[row + r];
 
-          if (target && column + c <= grid.names.length) target[column + c] = cell.trim();
+          if (target && column + c < columns()) target[column + c] = cell.trim();
         });
       });
     };
 
     const renderGrid = () => {
       table.replaceChildren();
-      const head = table.createTHead().insertRow();
-      const corner = document.createElement('th');
-      corner.className = 'plot-grid-corner';
-      corner.textContent = spec.kind === 'bar' ? 'Category' : 'x';
-      head.appendChild(corner);
+      table.classList.toggle('plot-grid-points', ownPoints);
+      const thead = table.createTHead();
+      const head = thead.insertRow();
+
+      if (lead) {
+        const corner = document.createElement('th');
+        corner.className = 'plot-grid-corner';
+        corner.textContent = spec.kind === 'bar' ? 'Category' : 'x';
+        head.appendChild(corner);
+      }
+
       grid.names.forEach((name, column) => {
         const th = document.createElement('th');
+        th.colSpan = span;
         const cell = document.createElement('div');
         cell.className = 'plot-grid-series';
         const input = document.createElement('input');
@@ -238,7 +258,7 @@ export function openPlotDialog(
         remove.addEventListener('click', () => {
           grid.names.splice(column, 1);
           styles.splice(column, 1);
-          for (const row of grid.rows) row.splice(column + 1, 1);
+          for (const row of grid.rows) row.splice(lead + column * span, span);
 
           renderGrid();
           refresh();
@@ -249,21 +269,39 @@ export function openPlotDialog(
       });
       head.appendChild(document.createElement('th'));
 
+      if (ownPoints) {
+        // Which of a series' three columns is which.
+        const sub = thead.insertRow();
+        for (let column = 0; column < columns(); column += 1) {
+          const th = document.createElement('th');
+          th.className = 'plot-grid-corner';
+          th.textContent = POINT_COLUMNS[column % span];
+          sub.appendChild(th);
+        }
+
+        sub.appendChild(document.createElement('th'));
+      }
+
       const tbody = table.createTBody();
       grid.rows.forEach((cells, row) => {
         const tr = tbody.insertRow();
-        for (let column = 0; column <= grid.names.length; column += 1) {
+        for (let column = 0; column < columns(); column += 1) {
           const td = tr.insertCell();
           const input = document.createElement('input');
+          const series = Math.floor((column - lead) / span);
+          const part = ownPoints ? POINT_COLUMNS[column % span] : column === 0 ? 'x' : 'y';
+          const name = grid.names[series] || `series ${series + 1}`;
+          const words = part === 'label' || (part === 'x' && spec.kind === 'bar');
           input.type = 'text';
-          input.inputMode = column === 0 && spec.kind === 'bar' ? 'text' : 'decimal';
+          input.inputMode = words ? 'text' : 'decimal';
           input.value = cells[column] ?? '';
           input.spellcheck = false;
           input.dataset.row = String(row);
           input.dataset.column = String(column);
+          input.dataset.part = part;
           input.setAttribute(
             'aria-label',
-            column === 0 ? `Row ${row + 1} x` : `Row ${row + 1}, ${grid.names[column - 1] || `series ${column}`}`,
+            ownPoints ? `Row ${row + 1}, ${name} ${part}` : column === 0 ? `Row ${row + 1} x` : `Row ${row + 1}, ${name}`,
           );
           input.addEventListener('input', () => {
             cells[column] = input.value;
@@ -322,7 +360,7 @@ export function openPlotDialog(
       } else if (event.key === 'ArrowLeft' && atStart && column > 0) {
         event.preventDefault();
         focusCell(row, column - 1);
-      } else if (event.key === 'ArrowRight' && atEnd && column < grid.names.length) {
+      } else if (event.key === 'ArrowRight' && atEnd && column < columns() - 1) {
         event.preventDefault();
         focusCell(row, column + 1);
       }
@@ -374,11 +412,10 @@ export function openPlotDialog(
       refresh();
     });
     if (ownPoints) {
-      const note = document.createElement('p');
-      note.className = 'plot-grid-hint';
-      note.textContent = 'Each series of this plot has its own x values, which the grid cannot show. '
-        + 'Its data is edited in the page it was written in; everything on the right applies as usual.';
-      dataPane.append(heading('Data'), note);
+      // Points belong to lines, so there is no type to switch here.
+      pasteHint.textContent = 'Each series has its own x, y and label columns; a row needs both x and y to count. '
+        + 'Paste cells from a spreadsheet into the grid.';
+      dataPane.append(heading('Data'), scroller, gridActions);
     } else {
       dataPane.append(kindField, heading('Data'), scroller, gridActions);
     }
