@@ -561,6 +561,47 @@ describe('slide-agent CLI', { timeout: 60_000 }, () => {
     expect(focused.stdout).toContain('web check source.html --replace 9');
   });
 
+  describe('plot', () => {
+    const spec = async (value: unknown) => {
+      const path = join(dir, 'spec.json');
+      await writeFile(path, JSON.stringify(value));
+      return path;
+    };
+
+    it('checks a description and prints the markup that places it', async () => {
+      const { code, json } = await parsed('plot', await spec({
+        kind: 'bar', stacked: true, orientation: 'horizontal', totals: true,
+        xValues: ['a', 'b'], series: [{ name: 'work', values: [1, 2] }, { name: 'idle', pattern: 'hatch', values: [3, 4] }],
+      }), '--size', '900x400');
+      expect(code).toBe(EXIT_OK);
+      expect(json).toMatchObject({ ok: true, problems: [], size: { w: 900, h: 400 } });
+      expect(json.spec.legend).toBe('top');
+      expect(json.markup).toContain('data-element="plot"');
+      expect(json.markup).toContain('width:900px; height:400px;');
+    });
+
+    it('refuses a field it does not know, naming it', async () => {
+      const result = await cli('plot', await spec({ xValues: [1], series: [{ name: 'a', values: [1], dash: true }] }));
+      expect(result.code).toBe(EXIT_ERROR);
+      expect(result.stderr).toMatch(/series\.0: .*dash/);
+      expect(result.stderr).toContain('slide-agent plot --help');
+    });
+
+    it('reports what is valid but will not draw, without failing', async () => {
+      const { code, json } = await parsed('plot', await spec({ series: [{ name: 'a', values: [1, 2] }] }));
+      expect(code).toBe(EXIT_OK);
+      expect(json.ok).toBe(false);
+      expect(json.problems.join(' ')).toMatch(/no xValues/);
+    });
+
+    it('prints the whole reference for --help', async () => {
+      const help = await cli('plot', '--help');
+      expect(help.code).toBe(EXIT_OK);
+      expect(help.stdout).toContain('SERIES FIELDS');
+      expect(help.stdout).toContain('orientation  ("vertical" | "horizontal"; default "vertical")');
+    });
+  });
+
   it('rejects a deck folder that is not one, and unknown commands', async () => {
     const missing = await cli('context', join(dir, 'nope'));
     expect(missing.code).toBe(EXIT_ERROR);

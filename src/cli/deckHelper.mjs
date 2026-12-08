@@ -59,6 +59,9 @@ Everything else:
   web add <page.html> [--size <WxH>] [--title <text>]
                                           stage a checked page plus poster under
                                           assets/web/ and print its web-element markup
+  plot <spec.json> [--size <WxH>]         check a plot description (JSON) and print the
+                                          data-element="plot" markup, drawn in the deck's style
+  plot --help                             every plot field with its default, and examples
   preview                                 the URL where people see this deck live
   theme list                              the built-in themes (Research, …) and the deck's own
   theme show  [--id <id>]                 one theme's fonts, palette and CSS
@@ -370,6 +373,23 @@ async function main(argv) {
       }
       out({ assets, failures });
       return failures.length > 0 && assets.length === 0 ? EXIT_ERROR : EXIT_OK;
+    }
+    case 'plot': {
+      const { options, positional } = parseArgs(rest.filter((arg) => arg !== '.' && arg !== '--help'), ['size']);
+      if (rest.includes('--help')) {
+        out(await api('/api/agent-mirror/plot-reference'));
+        return EXIT_OK;
+      }
+      if (positional.length !== 1) fail('usage: ./deck plot <spec.json> [--size WxH]\n       ./deck plot --help', EXIT_USAGE);
+      const path = resolve(process.cwd(), positional[0]);
+      if (!existsSync(path)) fail(`No such file: ${path}`);
+      const size = options.get('size');
+      if (size !== undefined && !/^\d+x\d+$/.test(size)) fail(`--size takes WIDTHxHEIGHT, not "${size}".`, EXIT_USAGE);
+      const checked = await api('/api/agent-mirror/plot', { size }, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: readFileSync(path),
+      });
+      out(checked);
+      return EXIT_OK;
     }
     case 'preview': {
       const { origin, deckId } = session();

@@ -549,6 +549,20 @@ describe('slide-agent connect', { timeout: 120_000 }, () => {
     expect(guide).toContain('./deck render');
     expect(guide).toContain('./deck apply');
     expect(guide).not.toMatch(/slide-agent (context|inspect|comments|render|apply)/);
+    // What the brief says about plots is something ./deck can do.
+    expect(guide).toContain('## Plots');
+    expect(guide).toContain('./deck plot --help');
+    await writeFile(join(mirrorDir, 'spec.json'), JSON.stringify({
+      series: [{ name: 'a', points: [[1, 2], [3, 4]], marker: 'diamond' }],
+    }));
+    const plotted = JSON.parse(await deck('plot', '.', 'spec.json', '--size', '600x400')) as {
+      ok: boolean; themed: boolean; markup: string;
+    };
+    expect(plotted).toMatchObject({ ok: true, themed: true });
+    expect(plotted.markup).toContain('width:600px; height:400px;');
+    expect(await deck('plot', '--help')).toContain('SERIES FIELDS');
+    await writeFile(join(mirrorDir, 'spec.json'), JSON.stringify({ series: [{ nmae: 'a' }] }));
+    await expect(deck('plot', 'spec.json')).rejects.toThrow(/nmae/);
     // ./deck syncs only edit/ and has no --html-body: the desktop recipe would be refused.
     expect(guide).not.toContain('drafts/');
     expect(guide).not.toContain('--html-body');

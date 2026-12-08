@@ -13,9 +13,10 @@ import {
   type ComputedSlideScene,
 } from '@shared/agent.js';
 import { deckOutline, deckStyleDigest } from '@shared/deckDigest.js';
-import { HtmlAuthoringError, layoutStarterSection, plotAuthoringMarkup, slidesToHtml } from '@shared/htmlSlides.js';
+import { HtmlAuthoringError, layoutStarterSection, slidesToHtml } from '@shared/htmlSlides.js';
 import { layoutTypeOf } from '@shared/layoutMasters.js';
-import { PLOT_DEFAULT_SIZE, completePlotSpec } from '@shared/plot.js';
+import { checkPlot, parsePlotSize, plotIssueLines } from '@shared/plotAuthoring.js';
+import { plotReference } from '@shared/plotReference.js';
 import { capabilities } from '@shared/capabilities.js';
 import { PLAYER_TYPE_CSS } from '@shared/playerTypeCss.js';
 import { CustomThemeSchema, parseDeck, type Comment, type Deck, type Slide, type SlideElement } from '@shared/deck.js';
@@ -145,11 +146,14 @@ Everything else:
                                           page — scripts and all — live in a
                                           sandboxed frame (a Claude artifact,
                                           an interactive chart, a demo)
-  plot [deck] <spec.json> [--size <WxH>]  a line or bar plot from data, in the
-                                          deck's plot style: prints the markup
-                                          (a data-element="plot" box with its
+  plot [deck] <spec.json> [--size <WxH>]  a line, point or bar plot from data,
+                                          in the deck's plot style: checks the
+                                          description and prints the markup (a
+                                          data-element="plot" box with its
                                           drawing) to paste into an authoring
                                           page; the plot stays editable
+  plot --help                             every plot field with its default,
+                                          and an example of each kind
   web add <deck> <page.html> [--size <WxH>] [--title <text>]
                                           stage a page as an asset — no slide —
                                           checked and with a poster at the box
@@ -651,11 +655,18 @@ function compactElement(element: SlideElement): Record<string, unknown> {
  */
 async function plotCommand(argv: string[], io: CliIo): Promise<number> {
   const { flags, options, positional } = parseFlags(argv, ['size']);
-  ensureKnownFlags('plot', flags, []);
+  ensureKnownFlags('plot', flags, ['help']);
+
+  if (flags.has('help')) {
+    io.out(plotReference());
+    return EXIT_OK;
+  }
+
   ensurePositionals('plot', positional, 2);
 
   if (positional.length < 1) {
-    io.err('plot needs a JSON file describing the plot: slide-agent plot [deck] spec.json');
+    io.err('plot needs a JSON file describing the plot: slide-agent plot [deck] spec.json\n'
+      + 'slide-agent plot --help lists every field.');
     return EXIT_USAGE;
   }
 
@@ -666,7 +677,7 @@ async function plotCommand(argv: string[], io: CliIo): Promise<number> {
     return EXIT_ERROR;
   }
 
-  const size = /^(\d+)x(\d+)$/.exec(options.get('size') ?? `${PLOT_DEFAULT_SIZE.w}x${PLOT_DEFAULT_SIZE.h}`);
+  const size = parsePlotSize(options.get('size'));
 
   if (!size) throw new UsageError(`--size takes WIDTHxHEIGHT, not "${options.get('size')}".`);
 
@@ -685,33 +696,16 @@ async function plotCommand(argv: string[], io: CliIo): Promise<number> {
     return EXIT_ERROR;
   }
 
-  const parsed = z.unknown().transform((value) => completePlotSpec(value, deck)).safeParse(raw);
+  try {
+    io.out(json(checkPlot(raw, size, deck)));
+    return EXIT_OK;
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
 
-  if (!parsed.success) {
-    io.err(`${specPath} does not describe a plot:\n`
-      + parsed.error.issues.map((issue) => `  ${issue.path.join('.') || '(root)'}: ${issue.message}`).join('\n'));
+    io.err(`${specPath} does not describe a plot:\n${plotIssueLines(error.issues)}\n`
+      + 'slide-agent plot --help lists every field.');
     return EXIT_ERROR;
   }
-
-  const spec = parsed.data;
-  const box = { w: Number(size[1]), h: Number(size[2]) };
-  const longest = Math.max(0, ...spec.series.map((series) => series.values.length));
-  const problems = [
-    ...(spec.series.length === 0 ? ['no series: nothing will be drawn'] : []),
-    ...(spec.xValues.length === 0 ? ['no xValues: nothing will be drawn'] : []),
-    ...(longest > spec.xValues.length
-      ? [`a series has ${longest} values but there are ${spec.xValues.length} xValues; the extra values are not drawn`]
-      : []),
-  ];
-  io.out(json({
-    ok: problems.length === 0,
-    problems,
-    themed: Boolean(deck),
-    size: box,
-    spec,
-    markup: plotAuthoringMarkup(spec, box),
-  }));
-  return EXIT_OK;
 }
 
 async function renderCommand(argv: string[], io: CliIo): Promise<number> {

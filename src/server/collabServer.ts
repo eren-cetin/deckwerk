@@ -10,6 +10,7 @@ import { basename, dirname, extname, join, normalize, resolve } from 'node:path'
 import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { ZodError } from 'zod';
 import {
   createDeck, importAsset, importWebPage, loadDeck, loadTheme, resolveAsset, saveDeck,
 } from '../main/deckStore.js';
@@ -65,6 +66,8 @@ import { planHtmlReplacement } from './htmlReplacement.js';
 import { MirrorThemeRequestSchema, mirrorThemeAction, type MirrorThemeRequest } from './mirrorTheme.js';
 import { htmlDraftWorkflow, type HtmlDraftWorkflow } from './htmlDraftWorkflow.js';
 import { injectWebBridgeRuntime } from '../shared/webBridge.js';
+import { checkPlot, parsePlotSize, plotIssueLines } from '../shared/plotAuthoring.js';
+import { plotReference } from '../shared/plotReference.js';
 import { checkWebPage } from '../cli/renderSlides.js';
 import {
   canAccessDeck,
@@ -2090,6 +2093,39 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
         ...(scope ? { scope: [...wanted] } : {}),
       });
       return;
+    }
+
+    // `./deck plot …` for a mirror: the same check and markup `slide-agent
+    // plot` gives, themed by the room's deck, and the reference its --help
+    // prints. Both come from this build, so a mirror learns what the server
+    // it talks to can draw rather than what its bridge was built with.
+    if (path === '/api/agent-mirror/plot-reference' && request.method === 'GET') {
+      if (!localAgents) return respondJson(response, 404, { error: 'local agents are not enabled' });
+      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      response.end(plotReference('./deck'));
+      return;
+    }
+
+    if (path === '/api/agent-mirror/plot' && request.method === 'POST') {
+      if (!localAgents) return respondJson(response, 404, { error: 'local agents are not enabled' });
+      if (!deckParam) return respondJson(response, 400, { error: 'missing deck' });
+      const size = parsePlotSize(url.searchParams.get('size'));
+      if (!size) return respondJson(response, 400, { error: `size takes WIDTHxHEIGHT, not "${url.searchParams.get('size')}"` });
+      let raw: unknown;
+      try {
+        raw = JSON.parse((await readBody(request)).toString('utf8'));
+      } catch (error) {
+        return respondJson(response, 400, { error: `the plot description is not valid JSON: ${String(error instanceof Error ? error.message : error)}` });
+      }
+      const room = await getRoom(deckParam);
+      try {
+        return respondJson(response, 200, checkPlot(raw, size, room.session.deck));
+      } catch (error) {
+        if (!(error instanceof ZodError)) throw error;
+        return respondJson(response, 400, {
+          error: `that does not describe a plot:\n${plotIssueLines(error.issues)}\n./deck plot --help lists every field.`,
+        });
+      }
     }
 
     // `./deck theme …` for a mirror: the gallery, and choosing or applying a
