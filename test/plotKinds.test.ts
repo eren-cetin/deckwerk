@@ -281,6 +281,41 @@ describe('series with their own points', () => {
     expect(right['text-anchor']).toBe('start');
   });
 
+  it('moves a label to the other side of its point rather than out of the plot area', () => {
+    const svg = plotSvg(completePlotSpec({
+      xMin: 1, xMax: 5,
+      series: [{
+        name: 'a', points: [[1, 2], [3, 3], [5, 4]], labels: ['first', 'middle', 'last'], labelPosition: 'right',
+      }],
+      colors: INK,
+    }), 780, 470);
+    const anchors = Object.fromEntries(
+      texts(svg).filter((text) => ['first', 'middle', 'last'].includes(text.text)).map((t) => [t.text, t]),
+    );
+    expect(anchors.first['text-anchor']).toBe('start');
+    expect(anchors.middle['text-anchor']).toBe('start');
+    // No room right of the last point: its label goes left of it.
+    expect(anchors.last['text-anchor']).toBe('end');
+    const grid = tags(svg, 'line').filter((line) => line.y1 === line.y2)[0];
+    expect(Number(anchors.last.x)).toBeLessThan(Number(grid.x2));
+    // And a label under a point on the floor would sit on the tick labels.
+    const floorSvg = plotSvg(completePlotSpec({
+      yMin: 0, yMax: 4, xValues: [1, 2, 3],
+      series: [{ name: 'a', values: [4, 0, 2], labels: ['hi', 'lo', 'mid'], labelPosition: 'bottom' }],
+    }), 780, 470);
+    const lowestRule = Math.max(...tags(floorSvg, 'line').filter((line) => line.y1 === line.y2).map((l) => Number(l.y1)));
+    expect(Number(texts(floorSvg).find((text) => text.text === 'lo')!.y)).toBeLessThan(lowestRule);
+  });
+
+  it('rings label text with the surface colour so it stays legible over a line', () => {
+    const label = (colors: Record<string, string | null>) => texts(plotSvg(completePlotSpec({
+      series: [{ name: 'a', points: [[1, 2], [3, 3]], labels: ['one', null] }], colors,
+    }), 780, 470)).find((text) => text.text === 'one')!;
+    expect(label(INK)).toMatchObject({ stroke: INK.halo, 'paint-order': 'stroke' });
+    // With no surface colour known there is nothing to ring it with.
+    expect(label({ title: null, axis: null, grid: null, halo: null }).stroke).toBeUndefined();
+  });
+
   it('strokes a dashed or dotted series accordingly, in the plot and in its key', () => {
     const svg = plotSvg(completePlotSpec({
       xValues: [1, 2, 3],

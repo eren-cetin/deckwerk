@@ -63,7 +63,7 @@ export const PLOT_SERIES_FIELDS: PlotField[] = [
   { name: 'hollow', accepts: 'boolean | booleans', does: 'Lines: outlined markers, for every point (true) or point by point ([false, true, …]). Reads as "not final".' },
   { name: 'gaps', accepts: 'boolean', does: 'Lines: break the line at a null instead of bridging it.' },
   { name: 'labels', accepts: 'strings | null', does: 'Lines: a short text beside each point, in the muted ink; null skips a point.' },
-  { name: 'labelPosition', accepts: oneOf(PLOT_LABEL_POSITIONS), does: 'Lines: which side of the point its label sits on.' },
+  { name: 'labelPosition', accepts: oneOf(PLOT_LABEL_POSITIONS), does: 'Lines: which side of the point its label sits on. A label that would leave the plot area there is put on the opposite side.' },
   { name: 'pattern', accepts: oneOf(PLOT_BAR_PATTERNS), does: 'Bars: "hatch" draws the series striped, for a segment that is not like the others (idle time among work).' },
 ];
 

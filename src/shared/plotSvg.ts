@@ -576,6 +576,13 @@ function lineMarks(
   const inside = (x: number, y: number): boolean =>
     x >= frame.left - 0.5 && x <= frame.plotRight + 0.5 && y >= frame.top - 0.5 && y <= frame.plotBottom + 0.5;
 
+  // Labels sit among lines and markers; a ring of the surface colour behind
+  // the letters keeps them legible where they cross one.
+  const labelHalo = spec.colors.halo
+    ? ` stroke="${escapeXml(spec.colors.halo)}" stroke-width="${px(5 * s)}" stroke-linejoin="round"`
+      + ' paint-order="stroke"'
+    : '';
+
   for (const series of spec.series) {
     // Runs of consecutive samples; a missing one ends a run only when the
     // series asks for gaps. Otherwise it is skipped: series sampled at
@@ -618,13 +625,28 @@ function lineMarks(
 
       if (label && inside(point.x, point.y)) {
         const off = (series.marker === 'none' ? spec.lineWidth / 2 : radius * 1.3) + 7 * s;
-        const [x, y, anchor] = ({
-          top: [point.x, point.y - off, 'middle'],
-          bottom: [point.x, point.y + off + st.labelSize * 0.72, 'middle'],
-          right: [point.x + off, point.y + st.labelSize * 0.35, 'start'],
-          left: [point.x - off, point.y + st.labelSize * 0.35, 'end'],
-        } as const)[series.labelPosition];
-        marks.over.push(mutedText(st, x, y, label, anchor, st.labelSize));
+        const width = estimateTextWidth(label, st.labelSize);
+        const place = (side: PlotSeries['labelPosition']) => {
+          const [x, y, anchor] = ({
+            top: [point.x, point.y - off, 'middle'],
+            bottom: [point.x, point.y + off + st.labelSize * 0.72, 'middle'],
+            right: [point.x + off, point.y + st.labelSize * 0.35, 'start'],
+            left: [point.x - off, point.y + st.labelSize * 0.35, 'end'],
+          } as const)[side];
+          const x0 = anchor === 'start' ? x : anchor === 'end' ? x - width : x - width / 2;
+          // Sideways a label may reach into the margin beside the plot area,
+          // but not past the far edge, where the box ends, nor over the ticks.
+          const fits = x0 >= frame.left && x0 + width <= frame.plotRight + 16 * s
+            && y - st.labelSize * 0.8 >= frame.top - st.labelSize && y <= frame.plotBottom;
+          return { x, y, anchor, fits };
+        };
+        // A label that would leave the plot area on its side goes to the
+        // opposite one: the last point of a curve has no room on its right.
+        const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const;
+        const wanted = place(series.labelPosition);
+        const flipped = wanted.fits ? wanted : place(opposite[series.labelPosition]);
+        const { x, y, anchor } = flipped.fits ? flipped : wanted;
+        marks.over.push(mutedText(st, x, y, label, anchor, st.labelSize, labelHalo));
       }
     }
   }
