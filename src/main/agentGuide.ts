@@ -3,6 +3,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import deckBrief from '../../docs/deck-brief.md?raw';
+import { plotBriefSection } from '../shared/plotReference.js';
 
 /**
  * The agent brief every deck folder carries.
@@ -67,7 +68,10 @@ PATH: \`ln -s ${shellQuote(options.launcher)} ~/bin/slide-agent\`).
 does not bundle it. Clone https://github.com/vsitzmann/deckwerk, run
 \`npm install\`, and put \`bin/slide-agent\` on your PATH.
 `;
-  const body = deckBrief.replace('{{LAUNCHER_HINT}}', options.launcherHint ?? hint);
+  const body = deckBrief
+    .replace('{{LAUNCHER_HINT}}', options.launcherHint ?? hint)
+    // Built from the plot schema, so the brief describes this build's plots.
+    .replace('{{PLOT_SECTION}}', plotBriefSection());
   return `${AGENT_GUIDE_MARKER}\n${body.endsWith('\n') ? body : `${body}\n`}`;
 }
 

@@ -34,8 +34,13 @@ describe('the per-deck agent brief', () => {
     expect(text).toContain('drafts/slide.html');
     expect(text).toContain('slide-agent apply . --html drafts/slide.html --after 8');
     expect(text).toContain('## 4. Check and iterate');
-    expect(text.split('\n').length).toBeLessThan(90);
+    // Plots are the one feature the brief spells out: without the fields in
+    // front of it an agent draws a chart as a picture.
+    expect(text).toContain('## Plots');
+    expect(text).toContain('slide-agent plot --help');
+    expect(text.split('\n').length).toBeLessThan(115);
     expect(text).not.toContain('{{LAUNCHER_HINT}}');
+    expect(text).not.toContain('{{PLOT_SECTION}}');
   });
 
   it('tells a packaged installation how to get the CLI instead of inventing a path', () => {

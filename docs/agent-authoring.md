@@ -44,11 +44,14 @@ slide backgrounds, request only the matching named recipe:
     slide-agent capabilities text-roles layouts lists auto-fit latex background background-image
     slide-agent capabilities comments web-element html-element plot
 
-A chart of numbers is a `plot`, not a hand-drawn SVG: write
+A chart of numbers is a `plot`, not a hand-drawn SVG or a picture: write
 `<div data-element="plot" data-plot='{"title":"…","xValues":[…],"series":[{"name":"…","values":[…]}]}' style="width:780px; height:470px;"></div>`
-(line by default, `"kind":"bar"` for bars) and the deck draws it in its own
-plot style and keeps it editable. `slide-agent plot spec.json` checks a
-description and prints the markup with the drawing inside.
+and the deck draws it in its own plot style and keeps it editable. The same
+description covers series with their own `points`, bars (`"kind":"bar"`,
+`stacked`, `"orientation":"horizontal"`, `totals`), log axes and per-series
+line, marker and fill styles. `slide-agent plot spec.json` checks a
+description and prints the markup with the drawing inside;
+`slide-agent plot --help` lists every field.
 
 Edit speaker notes in `notes.md`. Sections are separated by a line containing
 only `---`; keep each generated slide-id anchor with its note.

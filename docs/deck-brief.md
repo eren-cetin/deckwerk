@@ -54,7 +54,7 @@ Iterate in a browser, e.g. `chromium --headless --screenshot=/tmp/s.png
 For JavaScript (a live chart, a demo) write a self-contained page, then
 `slide-agent web add . chart.html --size 1680x620` and paste the printed
 `<div data-element="web" …>` beside a normal title; no network on stage.
-A data chart: paste the editable plot `slide-agent plot . spec.json` prints.
+A data chart is a native plot, never an image: see **Plots** below.
 Maths is always LaTeX in the text, `$…$` inline or `$$…$$` displayed (`\$` is a
 dollar): never sub/superscripts, Unicode symbols, placed boxes or a picture.
 
@@ -78,6 +78,7 @@ Compare that with your browser screenshot. If something is off, fix your HTML
 and apply again. If DeckWerk draws valid HTML/CSS differently from the
 browser, that is a DeckWerk bug: say so rather than working around it.
 
+{{PLOT_SECTION}}
 ## About this file
 
 DeckWerk regenerates this `AGENTS.md` when the deck opens; delete the marker on
