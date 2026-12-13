@@ -12,7 +12,17 @@ import { defineConfig } from 'vite';
  * end); Node's built-ins stay external.
  */
 export default defineConfig({
-  resolve: { alias: { '@shared': resolve(__dirname, 'src/shared') } },
+  resolve: {
+    alias: {
+      '@shared': resolve(__dirname, 'src/shared'),
+      // `ws` (the bridge's WebSocket for --socket) requires these optional
+      // native add-ons inside try/catch. A bundle cannot carry native code, and
+      // Vite replaces a missing optional dependency with an empty object that
+      // `ws` then calls, so frames of 48 bytes or more crash. Pure-JS stand-ins.
+      bufferutil: resolve(__dirname, 'src/cli/wsShims/bufferutil.cjs'),
+      'utf-8-validate': resolve(__dirname, 'src/cli/wsShims/utf-8-validate.cjs'),
+    },
+  },
   build: {
     ssr: resolve(__dirname, 'src/cli/connectMain.ts'),
     target: 'node22',
