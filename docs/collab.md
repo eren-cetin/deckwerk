@@ -311,6 +311,18 @@ uses the same documented verbs as it does beside a desktop deck. The HTTP and
 WebSocket routes beneath the bridge are transport internals, not a second
 public authoring API.
 
+`--socket <path>` swaps the transport, not the session: every HTTP request
+(the bridge's and `./deck`'s) and the WebSocket go to the Unix socket at the
+far end of `ssh -R <path>:localhost:<port>`, and the URL's host and port only
+name the session and set the `Host` header. It exists for shared machines,
+where a forwarded TCP port is open to every user. `src/cli/socketFetch.mjs` is
+the `fetch` over the socket; the bridge writes it beside `./deck` as
+`.deck-socket.mjs` and records `socketPath` in `.deckwerk-mirror.json`, and
+`ws` (`createConnection`) stands in for Node's WebSocket, which cannot dial a
+socket. `checkSocket` refuses a socket another user owns or can open, or one in
+a folder others can write. The URL may also come from `DECKWERK_SESSION_URL`,
+which keeps the participant id out of `ps`.
+
 `--no-local-agents` disables agent connections. With `--access` the bridge
 must be admitted under the same tailnet login as the browser that announced
 the participant id.

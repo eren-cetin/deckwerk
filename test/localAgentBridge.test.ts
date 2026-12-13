@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { connect as netConnect, createServer as createNetServer, type Server as NetServer } from 'node:net';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import {
 } from '../src/shared/collab.js';
 import { startCollabServer, type RunningCollabServer } from '../src/server/collabServer.js';
 import { LocalAgentRegistry } from '../src/server/localAgents.js';
-import { connectAgentBridge, parseSessionUrl, type AgentBridge } from '../src/cli/agentConnect.js';
+import { checkSocket, connectAgentBridge, parseSessionUrl, type AgentBridge } from '../src/cli/agentConnect.js';
 import { EXIT_OK, runAgentCli } from '../src/cli/agentCli.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -633,5 +634,92 @@ describe('slide-agent connect', { timeout: 120_000 }, () => {
     bridge = connectAgentBridge({ url: sessionUrl(), dir: mirrorDir, io: io() });
     await expect(bridge.ready).rejects.toThrow(/not a mirror/);
     bridge = null;
+  });
+
+  describe('through a Unix socket (ssh -R <socket>:localhost:<port>)', () => {
+    let tunnelDir: string;
+    let socketPath: string;
+    let tunnel: NetServer | null;
+
+    /** What sshd does at the far end of the tunnel: relay the socket to the port. */
+    const openTunnel = async (mode = 0o600): Promise<void> => {
+      tunnel = createNetServer((client) => {
+        const upstream = netConnect(server.port, '127.0.0.1');
+        client.pipe(upstream).pipe(client);
+        upstream.on('error', () => client.destroy());
+        client.on('error', () => upstream.destroy());
+      });
+      await new Promise<void>((resolvePromise) => tunnel!.listen(socketPath, resolvePromise));
+      await chmod(socketPath, mode);
+    };
+
+    beforeEach(async () => {
+      tunnel = null;
+      tunnelDir = await mkdtemp(join(tmpdir(), 'dw-tunnel-'));
+      await chmod(tunnelDir, 0o700);
+      socketPath = join(tunnelDir, 'tunnel.sock');
+    });
+
+    afterEach(async () => {
+      await bridge?.close();
+      bridge = null;
+      await new Promise<void>((resolvePromise) => (tunnel ? tunnel.close(() => resolvePromise()) : resolvePromise()));
+      await rm(tunnelDir, { recursive: true, force: true });
+    });
+
+    it('mirrors and edits the deck with no route to the server but the socket', async () => {
+      await openTunnel();
+      const { peer: browser } = await connectPeer({ name: 'Vincent', participant: PARTICIPANT });
+      // Port 9 on this machine is not the server: every byte must take the socket.
+      const url = `http://localhost:9/?deck=${DECK_ID}&agent=${PARTICIPANT}`;
+      bridge = connectAgentBridge({ url, dir: mirrorDir, socket: socketPath, name: 'Tunnel agent', io: io() });
+      await bridge.ready;
+
+      expect(await readFile(join(mirrorDir, 'assets', 'pic.png'))).toEqual(PNG);
+      const marker = JSON.parse(await readFile(join(mirrorDir, '.deckwerk-mirror.json'), 'utf8')) as { socketPath?: string };
+      expect(marker.socketPath).toBe(socketPath);
+      expect((await state()).connection).toBe('ready');
+
+      // The live connection rides the socket: a collaborator's edit reaches the mirror.
+      browser.send({
+        kind: 'txn', txnId: 'browser-1', baseSeq: 0, label: 'Rename',
+        ops: [{ op: 'updateDeck', title: 'Renamed through the tunnel' }],
+      });
+      await until(async () => JSON.parse(await readFile(join(mirrorDir, 'deck.json'), 'utf8')).title === 'Renamed through the tunnel',
+        'the peer edit to reach the mirror');
+
+      // ./deck finds the socket in the marker and uses it too.
+      const deck = async (...args: string[]) => (await run(process.execPath, [join(mirrorDir, 'deck'), ...args], { cwd: mirrorDir })).stdout;
+      expect(JSON.parse(await deck('context'))).toMatchObject({ slideCount: 2, live: true });
+      await deck('comments', '--add', 'via the socket', '--slide', '2');
+      expect((await serverDeck()).slides[1].comments?.map((comment) => comment.text)).toEqual(['via the socket']);
+
+      // Media written locally travels up the same way.
+      await writeFile(join(mirrorDir, 'assets', 'up.png'), PNG);
+      await until(async () => existsSync(join(deckDir, 'assets', 'up.png')), 'the asset to reach the server');
+    });
+
+    it('refuses a socket that is missing, not a socket, or open to other users', async () => {
+      await expect(checkSocket(socketPath)).rejects.toThrow(/No socket at .*ssh -N -R/s);
+      await writeFile(socketPath, '');
+      await expect(checkSocket(socketPath)).rejects.toThrow(/not a socket/);
+      await rm(socketPath);
+      await openTunnel(0o666);
+      await expect(checkSocket(socketPath)).rejects.toThrow(/other users \(mode 666\)/);
+      await chmod(socketPath, 0o600);
+      await expect(checkSocket(socketPath)).resolves.toBeUndefined();
+      await chmod(tunnelDir, 0o777);
+      await expect(checkSocket(socketPath)).rejects.toThrow(/could replace the socket/);
+      await chmod(tunnelDir, 0o700);
+
+      const url = `http://localhost:9/?deck=${DECK_ID}&agent=${PARTICIPANT}`;
+      await chmod(socketPath, 0o660);
+      bridge = connectAgentBridge({ url, dir: mirrorDir, socket: socketPath, io: io() });
+      await expect(bridge.ready).rejects.toThrow(/other users/);
+      bridge = null;
+      expect(existsSync(join(mirrorDir, 'deck.json'))).toBe(false);
+      expect(() => connectAgentBridge({ url: url.replace('http:', 'https:'), dir: mirrorDir, socket: socketPath, io: io() }))
+        .toThrow(/plain http/);
+    });
   });
 });

@@ -163,6 +163,36 @@ uses their own account.
    task list, and the panel in your browser shows what the agent did and
    opens the scratchpad previews of what it authored.
 
+### From a shared machine, such as a cluster login node
+
+If your agent runs on a machine other people also log into, and the server is
+only reachable from your own computer, do not forward the server's port to it
+with `ssh -R 5800:localhost:5800`. That port is open to every user on the
+shared machine, and anyone who connects through it reaches your server.
+
+Forward to a Unix socket in your home folder instead. ssh creates it so that
+only you can open it:
+
+```bash
+# On the computer that runs the server:
+ssh -N -R /home/you/.deckwerk/tunnel.sock:localhost:5800 login.cluster.example
+
+# On the shared machine:
+export DECKWERK_SESSION_URL='http://localhost:5800/?deck=weekly-meeting&agent=participant-…'
+node deckwerk-connect.mjs --socket ~/.deckwerk/tunnel.sock
+```
+
+Download `deckwerk-connect.mjs` through the same socket with
+`curl --unix-socket ~/.deckwerk/tunnel.sock http://localhost:5800/deckwerk-connect.mjs -o deckwerk-connect.mjs`.
+Every request the bridge and `./deck` make then goes through the socket; the
+host and port in the URL only name the session. The bridge refuses a socket
+that another user owns or can open, or that sits in a folder others can
+write. Reading the URL from `DECKWERK_SESSION_URL` keeps your participant id
+out of the process list, which other users on the machine can read.
+
+ssh does not replace a socket left over from an earlier tunnel. Delete it
+before you start the tunnel again: `ssh login.cluster.example rm -f ~/.deckwerk/tunnel.sock`.
+
 If you would rather not run anything at all, the panel's **Copy a brief**
 button gives you a prompt to paste into any agent: it points the agent at the
 server's HTTP API, which is self-describing, and tags its work with your

@@ -97,10 +97,23 @@ function apiUrl(path, params = {}) {
   return url.href;
 }
 
+// A mirror connected with `--socket` reaches its server through that Unix
+// socket, never the URL's host and port: the transport ships beside this file.
+let transport = null;
+async function request(url, init) {
+  if (!transport) {
+    const { socketPath } = session();
+    transport = socketPath
+      ? (await import('./.deck-socket.mjs')).socketFetch(socketPath)
+      : fetch;
+  }
+  return transport(url, init);
+}
+
 async function api(path, params = {}, init = {}) {
   let response;
   try {
-    response = await fetch(apiUrl(path, params), {
+    response = await request(apiUrl(path, params), {
       ...init,
       headers: { 'x-deckwerk-bridge': '1', ...(init.headers ?? {}) },
     });
@@ -264,7 +277,7 @@ async function main(argv) {
       mkdirSync(dir, { recursive: true });
       const images = [];
       for (const entry of wanted) {
-        const response = await fetch(apiUrl('/api/render-slide.png', { slideId: entry.id }));
+        const response = await request(apiUrl('/api/render-slide.png', { slideId: entry.id }));
         if (!response.ok) fail(`render of slide ${entry.index} failed (${response.status})`);
         const path = join(dir, `slide-${String(entry.index).padStart(2, '0')}.png`);
         writeFileSync(path, Buffer.from(await response.arrayBuffer()));
@@ -331,7 +344,7 @@ async function main(argv) {
       });
       if (verb === 'add') {
         for (const relative of result.assets ?? []) {
-          const response = await fetch(apiUrl('/api/agent-mirror/file', { path: relative }), {
+          const response = await request(apiUrl('/api/agent-mirror/file', { path: relative }), {
             headers: { 'x-deckwerk-bridge': '1' },
           });
           if (!response.ok) fail(`Could not mirror staged ${relative} (${response.status})`);
@@ -358,7 +371,7 @@ async function main(argv) {
           // right away so a page can reference it before the sync catches up.
           const local = join(ROOT, imported.src);
           if (!existsSync(local)) {
-            const response = await fetch(apiUrl('/api/agent-mirror/file', { path: imported.src }), {
+            const response = await request(apiUrl('/api/agent-mirror/file', { path: imported.src }), {
               headers: { 'x-deckwerk-bridge': '1' },
             });
             if (response.ok) {

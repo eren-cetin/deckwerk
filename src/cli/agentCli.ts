@@ -125,12 +125,16 @@ The loop — edit HTML, the editor syncs it back:
 Working on a deck someone hosts on a collaboration server:
 
   connect   <sessionUrl> [--dir <folder>] [--agent <command>|--no-agent]
-            [--name <text>]               mirror the hosted deck into a folder
+            [--name <text>] [--socket <path>]
+                                          mirror the hosted deck into a folder
                                           on this machine, keep it in sync both
                                           ways. Point your existing agent there;
                                           --agent explicitly starts one. The
                                           Agent panel in the browser prints the
                                           exact command, participant id included.
+                                          --socket reaches the server through
+                                          the Unix socket of an ssh -R tunnel,
+                                          for shared machines.
 
 Everything else:
 
@@ -321,7 +325,7 @@ async function docsCommand(argv: string[], io: CliIo): Promise<number> {
  * the file bridge it talks to. Starting a named process is explicit opt-in.
  */
 async function connectCommand(argv: string[], io: CliIo): Promise<number> {
-  const { flags, options, positional } = parseFlags(argv, ['dir', 'agent', 'name']);
+  const { flags, options, positional } = parseFlags(argv, ['dir', 'agent', 'name', 'socket']);
   ensureKnownFlags('connect', flags, ['no-agent']);
   ensurePositionals('connect', positional, 1);
   const url = positional[0];
@@ -333,6 +337,7 @@ async function connectCommand(argv: string[], io: CliIo): Promise<number> {
     url,
     dir: options.get('dir'),
     name: options.get('name'),
+    socket: options.get('socket'),
     agent: flags.has('no-agent') ? false : options.get('agent'),
     io,
   });
