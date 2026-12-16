@@ -2779,6 +2779,8 @@ input[type="range"] { accent-color: var(--accent); border: 0; background: transp
   text-align: left;
 }
 #ctx-menu button:hover { background: var(--accent-soft); color: var(--accent); }
+#ctx-menu button.ctx-drag { cursor: grab; }
+#ctx-menu button.ctx-drag:active { cursor: grabbing; }
 .ctx-sep { border-top: 1px solid var(--line); margin: 4px 6px; }
 
 /* Theme tab: visual palette and typography previews. */

@@ -34,6 +34,8 @@ export const IPC = {
   clipboardRead: 'clipboard:read',
   /** Editor → main: put a picture of the selected objects on the OS clipboard. */
   clipboardWriteImage: 'clipboard:writeImage',
+  /** Editor → main: put the selected video's file on the OS clipboard. */
+  clipboardWriteVideo: 'clipboard:writeVideo',
   /** Capture page → main: the copy job it was opened for. */
   copyImageJob: 'clipboard:copyImageJob',
   /** Main → editor: Edit › Copy as Image was chosen from the menu. */

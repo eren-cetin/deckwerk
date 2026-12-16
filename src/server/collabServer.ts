@@ -1148,7 +1148,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
       // transcode for a deck nobody has warmed.
       let served = absolute;
       let revalidate = false;
-      if (renditions && isVideoAsset(absolute)) {
+      // `?original=1` asks for the file itself: a download that leaves the
+      // deck (the editor's Download Video) must not be the screen-sized copy.
+      const wantsOriginal = url.searchParams.get('original') === '1';
+      if (renditions && !wantsOriginal && isVideoAsset(absolute)) {
         try {
           const info = await stat(absolute);
           const ready = renditions.ready(absolute, info.size, info.mtimeMs);

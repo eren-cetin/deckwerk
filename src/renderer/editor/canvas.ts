@@ -1056,7 +1056,7 @@ export class EditorCanvas {
    * clipboard, trim and z-order without the canvas owning any of them.
    */
   contextActions?: (el: SlideElement | null) => Array<
-    { label: string; action: () => void } | 'separator'
+    { label: string; action: () => void; drag?: (transfer: DataTransfer) => void } | 'separator'
   >;
 
   constructor(host: HTMLElement, store: EditorStore) {
@@ -3326,6 +3326,17 @@ export class EditorCanvas {
         menu.remove();
         item.action();
       });
+      const { drag } = item;
+      if (drag) {
+        row.draggable = true;
+        row.classList.add('ctx-drag');
+        row.addEventListener('dragstart', (event) => {
+          if (event.dataTransfer) drag(event.dataTransfer);
+        });
+        // The row is the drag's source: it has to outlive the gesture.
+        row.addEventListener('dragend', () => menu.remove());
+      }
+
       menu.appendChild(row);
     }
     openContextMenu(menu, { x: ev.clientX, y: ev.clientY });

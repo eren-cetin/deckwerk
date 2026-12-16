@@ -5,6 +5,13 @@ import type {
 } from '@shared/ipc.js';
 import { clipboardImageName, type ClipboardImageSource } from '@shared/clipboardImages.js';
 import type { CopyImageRequest, CopyImageResult } from '@shared/copyImage.js';
+import {
+  downloadUrlDragData,
+  videoFileName,
+  videoMimeType,
+  type CopyVideoRequest,
+  type CopyVideoResult,
+} from '@shared/copyVideo.js';
 import { canWriteClipboardImage, writeClipboardImage } from './copyImageClipboard.js';
 
 /**
@@ -63,6 +70,13 @@ function uploadFile(deck: string, file: File, token?: string): Promise<ImportedA
     xhr.send(file);
   });
 }
+
+/** Largest video fetched ahead of a drag so the drag can carry its bytes. */
+const DRAG_FILE_LIMIT = 256 * 1024 * 1024;
+
+/** Videos fetched for a drag, by URL: a drag must be filled before anything can be awaited. */
+const dragFiles = new Map<string, File>();
+const dragFetches = new Set<string>();
 
 export function installNetApi(options: NetApiOptions): void {
   const deck = (): string => encodeURIComponent(options.deckId());
@@ -138,6 +152,56 @@ export function installNetApi(options: NetApiOptions): void {
       ? (request: CopyImageRequest): Promise<CopyImageResult> =>
         writeClipboardImage(request, { assetUrl: api.assetUrl, loadTheme: api.loadTheme })
       : undefined,
+
+    // The browser's stand-in for Copy as Video: no browser lets a page put a
+    // file on the clipboard, so the video is saved to the user's downloads,
+    // from where it drags into any app. See shared/copyVideo.ts.
+    downloadVideo: async (request: CopyVideoRequest): Promise<CopyVideoResult> => {
+      const name = videoFileName(request.src);
+      // The file as imported, not the screen-sized rendition slides stream.
+      const url = `${api.assetUrl(request.src)}?original=1`;
+      // Settle a missing file here: a download that fails says nothing to
+      // the page. One byte, so the probe does not move the video twice.
+      const probe = await fetch(url, { headers: { range: 'bytes=0-0' } });
+      if (!probe.ok) throw new Error(`${name} is not on the server (HTTP ${probe.status})`);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      return { name };
+    },
+
+    // Drag the video out of the page. Chromium turns `DownloadURL` into a
+    // real file for the desktop and for native apps; the File, when it was
+    // fetched in time, is what another web page's drop receives.
+    prepareVideoDrag: (request: CopyVideoRequest): void => {
+      const url = new URL(`${api.assetUrl(request.src)}?original=1`, location.href).href;
+      if (dragFiles.has(url) || dragFetches.has(url)) return;
+      dragFetches.add(url);
+      void (async () => {
+        try {
+          const response = await fetch(url);
+          const length = Number(response.headers.get('content-length') ?? Infinity);
+          if (!response.ok || length > DRAG_FILE_LIMIT) return;
+          const type = videoMimeType(request.src);
+          // One video at a time: these are large, and only the next drag needs one.
+          dragFiles.clear();
+          dragFiles.set(url, new File([await response.blob()], videoFileName(request.src), { type }));
+        } catch {
+          // The drag still carries the download reference.
+        } finally {
+          dragFetches.delete(url);
+        }
+      })();
+    },
+    fillVideoDrag: (request: CopyVideoRequest, transfer: DataTransfer): CopyVideoResult => {
+      const url = new URL(`${api.assetUrl(request.src)}?original=1`, location.href).href;
+      transfer.effectAllowed = 'copy';
+      transfer.setData('DownloadURL', downloadUrlDragData(request.src, url));
+      const file = dragFiles.get(url);
+      if (file) transfer.items.add(file);
+      return { name: videoFileName(request.src) };
+    },
   };
 
   (window as unknown as { api: typeof api }).api = api;

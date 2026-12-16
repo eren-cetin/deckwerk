@@ -24,6 +24,12 @@ import {
 } from './textFormatting.js';
 import { showPasteThemeDialog } from './pasteThemeDialog.js';
 import { copyImageSlide } from '@shared/copyImage.js';
+import {
+  copyableVideo,
+  videoHasDeckOnlyEdits,
+  type CopyVideoRequest,
+  type CopyVideoResult,
+} from '@shared/copyVideo.js';
 
 /**
  * Shell-independent wiring shared by the Electron editor and the browser
@@ -165,6 +171,19 @@ export interface ClipboardActions {
   pasteInAppClipboard?: () => Promise<void>;
   /** A picture of the selection on the OS clipboard, for other apps; absent where it cannot be written. */
   copyAsImage?: () => Promise<void>;
+  /** The selected video's file on the OS clipboard, for other apps; desktop only. */
+  copyAsVideo?: () => Promise<void>;
+  /** The selected video's file as a download: the browser's stand-in for `copyAsVideo`. */
+  downloadVideo?: () => Promise<void>;
+  /** Dragging the selected video's file out of a browser page; absent on the desktop. */
+  videoDrag?: {
+    /** Get ready for a drag that may follow: a drag cannot wait for anything. */
+    prepare: () => void;
+    /** Fill a drag that has just started. */
+    fill: (transfer: DataTransfer) => void;
+    /** What to say when the row is clicked instead of dragged. */
+    explain: () => void;
+  };
 }
 
 /**
@@ -245,6 +264,66 @@ export function createClipboardActions(deps: ShellDeps): ClipboardActions {
     }
   });
 
+  // The desktop app copies the file; a browser, which cannot put a file on
+  // the clipboard, downloads it. Each client's api carries its own of the two.
+  const videoApi = window.api as Partial<Window['api']> & {
+    downloadVideo?: (request: CopyVideoRequest) => Promise<CopyVideoResult>;
+    prepareVideoDrag?: (request: CopyVideoRequest) => void;
+    fillVideoDrag?: (request: CopyVideoRequest, transfer: DataTransfer) => CopyVideoResult;
+  };
+  const withSelectedVideo = (
+    send: (request: CopyVideoRequest) => Promise<CopyVideoResult>,
+    busy: string,
+    done: (name: string) => string,
+    failed: string,
+  ) => async () => {
+    const video = copyableVideo(store.selectedElements());
+    if (!video) {
+      setStatusMessage('Select a single video first.');
+      return;
+    }
+
+    const run = () => send({ src: video.src });
+    try {
+      const { name } = deps.runOperation ? await deps.runOperation(busy, run) : await run();
+      const asFiled = videoHasDeckOnlyEdits(video)
+        ? ' It is the whole file: trim, crop, mask and effects stay in DeckWerk.'
+        : '';
+      setStatusMessage(`${done(name)}${asFiled}`);
+    } catch (err) {
+      console.error(`${failed}:`, err);
+      setStatusMessage(`${failed}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const copyAsVideo = videoApi.writeClipboardVideo && withSelectedVideo(
+    videoApi.writeClipboardVideo,
+    'Copying the video file',
+    (name) => `Copied ${name} as a video file; paste it into another app.`,
+    'Could not copy the video',
+  );
+  const downloadVideo = videoApi.downloadVideo && withSelectedVideo(
+    videoApi.downloadVideo,
+    'Downloading the video file',
+    (name) => `Downloading ${name}: a browser cannot put a video on the clipboard, so drag the file into the other app.`,
+    'Could not download the video',
+  );
+
+  const { prepareVideoDrag, fillVideoDrag } = videoApi;
+  const videoDrag = prepareVideoDrag && fillVideoDrag && {
+    prepare: () => {
+      const video = copyableVideo(store.selectedElements());
+      if (video) prepareVideoDrag({ src: video.src });
+    },
+    fill: (transfer: DataTransfer) => {
+      const video = copyableVideo(store.selectedElements());
+      if (!video) return;
+      const { name } = fillVideoDrag({ src: video.src }, transfer);
+      setStatusMessage(`Dragging ${name}: drop it on the desktop or into another app.`);
+    },
+    explain: () => setStatusMessage(
+      'Press and drag that menu row out of the window, onto the desktop or into another app.'),
+  };
+
   return {
     copyToClipboard,
     cutToClipboard,
@@ -253,6 +332,9 @@ export function createClipboardActions(deps: ShellDeps): ClipboardActions {
     pasteClipboardFiles,
     pasteInAppClipboard: pasteInApp,
     copyAsImage,
+    copyAsVideo,
+    downloadVideo,
+    videoDrag: videoDrag || undefined,
   };
 }
 
@@ -577,7 +659,12 @@ export function stepSlide(store: ShellDeps['store'], step: 1 | -1): void {
   store.selectSlide(next);
 }
 
-type ContextItems = Array<{ label: string; action: () => void } | 'separator'>;
+type ContextItems = Array<{
+  label: string;
+  action: () => void;
+  /** Makes the row draggable out of the window: fills the drag as it starts. */
+  drag?: (transfer: DataTransfer) => void;
+} | 'separator'>;
 
 export function makeContextActions(
   deps: ShellDeps,
@@ -595,6 +682,18 @@ export function makeContextActions(
       if (clipboard.copyAsImage) {
         const copyAsImage = clipboard.copyAsImage;
         items.push({ label: 'Copy as Image', action: () => void copyAsImage() });
+      }
+
+      if (copyableVideo(store.selectedElements())) {
+        const { copyAsVideo, downloadVideo } = clipboard;
+        if (copyAsVideo) items.push({ label: 'Copy as Video', action: () => void copyAsVideo() });
+        else if (downloadVideo) items.push({ label: 'Download Video', action: () => void downloadVideo() });
+
+        const { videoDrag } = clipboard;
+        if (videoDrag) {
+          videoDrag.prepare();
+          items.push({ label: 'Drag Video to Another App', action: videoDrag.explain, drag: videoDrag.fill });
+        }
       }
     }
     items.push({ label: 'Paste', action: () => void clipboard.pasteClipboard() });

@@ -27,6 +27,8 @@ import {
   type CopyImageRequest,
   type CopyImageResult,
 } from '@shared/copyImage.js';
+import { videoFileName, type CopyVideoRequest, type CopyVideoResult } from '@shared/copyVideo.js';
+import { writeFileToClipboard } from './fileClipboard.js';
 import { IPC, type TemplateSaveResult, type TemplateSummary } from '@shared/ipc.js';
 import type { DeckTemplate } from '@shared/deckTemplates.js';
 import {
@@ -1055,6 +1057,15 @@ function registerHandlers(): void {
       copyImageJobs.delete(jobId);
       if (!win.isDestroyed()) win.destroy();
     }
+  });
+
+  // Copy as Video: the video's own file, as a file manager would copy it.
+  // See shared/copyVideo.ts.
+  ipcMain.handle(IPC.clipboardWriteVideo, async (event, request: CopyVideoRequest): Promise<CopyVideoResult> => {
+    const absPath = resolveAsset(requireSession(event).dir, request.src);
+    if (!existsSync(absPath)) throw new Error(`${videoFileName(request.src)} is missing from the deck folder`);
+    await writeFileToClipboard(absPath);
+    return { name: videoFileName(request.src) };
   });
 
   // Paste: validate whatever is on the pasteboard, then re-import each

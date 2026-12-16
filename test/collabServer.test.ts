@@ -390,6 +390,11 @@ describe('collab server', () => {
       headers: { 'if-none-match': original.headers.get('etag')! },
     });
     expect(stale.status).toBe(200);
+
+    // A download that leaves the deck (Download Video) asks for the file
+    // itself, whatever rendition is ready.
+    const whole = await fetch(`${base}/assets/huge.mp4?original=1`);
+    expect(whole.headers.get('content-length')).toBe(String(info.size));
   });
 
   it('serves the client bundle cacheably: hashed files immutable, shells revalidated', async () => {

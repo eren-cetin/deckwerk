@@ -5,6 +5,7 @@ import type { DeckHistoryDocument } from '@shared/deckHistory.js';
 import type { ClipboardReadResult, ClipboardWriteRequest } from '@shared/clipboard.js';
 import type { ClipboardImageSource } from '@shared/clipboardImages.js';
 import type { CopyImageJob, CopyImageRequest, CopyImageResult } from '@shared/copyImage.js';
+import type { CopyVideoRequest, CopyVideoResult } from '@shared/copyVideo.js';
 import { IPC, type TemplateCommand, type TemplateSaveResult, type TemplateSummary } from '@shared/ipc.js';
 import type { DeckTemplate } from '@shared/deckTemplates.js';
 import type {
@@ -129,6 +130,9 @@ const api = {
   /** A PNG of the selection for other apps; see shared/copyImage.ts. */
   writeClipboardImage: (request: CopyImageRequest): Promise<CopyImageResult> =>
     ipcRenderer.invoke(IPC.clipboardWriteImage, request),
+  /** The video's file for other apps; see shared/copyVideo.ts. */
+  writeClipboardVideo: (request: CopyVideoRequest): Promise<CopyVideoResult> =>
+    ipcRenderer.invoke(IPC.clipboardWriteVideo, request),
   copyImageJob: (jobId: string): Promise<CopyImageJob | null> => ipcRenderer.invoke(IPC.copyImageJob, jobId),
   onCopyAsImage: (fn: () => void): (() => void) => on(IPC.editCopyAsImage, fn),
 
