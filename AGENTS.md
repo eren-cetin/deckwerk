@@ -1,60 +1,163 @@
 # Working on a deck as an agent
 
-## Repository test environment
+This is the repository's full reference for agents. Read the part that matches
+your task; the rest is lookup.
 
-When working in the slide-editor repository, run only the targeted tests that
-cover your change unless the user or task explicitly asks for broader coverage.
-Focused pure unit tests can run inside the sandbox with
-`npx vitest run test/<name>.test.ts`. If a complete `npm test` run is explicitly
-required, run it outside restricted agent sandboxes: the integration suite binds
-localhost and launches real Electron/Chromium, ffmpeg, importer, semaphore, and
-filesystem-watcher processes. Sandbox failures otherwise surface as misleading
-`EPERM`, timeouts, `EMFILE`, or null child-process exits; `npm test` has a
-fail-fast preflight for the localhost restriction.
+| Your task | Read |
+| --- | --- |
+| Change DeckWerk's code | [Changing this repository](#changing-this-repository) |
+| Add or edit slides | [Authoring a deck](#authoring-a-deck) |
+| Work on a deck hosted on another machine | [Connecting to a hosted deck](#connecting-to-a-hosted-deck-from-another-machine) |
+| Look up a command or a rule | [The CLI](#the-cli), [Deck invariants](#deck-invariants) |
 
-`npm test` runs three tiers in turn and summarises them (scripts/run-test-tiers.cjs):
-`test:unit` (jsdom and Node suites, one worker per core), `test:browser` (every
-suite that launches Electron, a few at a time), and `test:serial` (suites that
-share machine-wide state — the OS clipboard, presentation windows — one at a
-time). Which tier a file belongs to is derived from its imports and the
-clipboard chords it sends (test/testTiers.ts), so a new Electron suite needs no
-registration. A single Electron suite runs with its tier's config, e.g.
-`npx vitest run --config vitest.browser.config.ts test/<name>.test.ts`; running
-it under the default config also works but is not what CI does.
+The one idea behind authoring: **you edit an HTML file; the editor watches it
+and syncs what you saved into the presentation.** An agent never talks to the
+Electron app directly and should almost never touch `deck.json`.
 
-Desktop-app suites launch the REAL app from one shared electron-vite build
-(test/support/desktopApp.ts), cached under the OS temp directory by source
-hash, with every window hidden. Never point a test at the checkout's `out/`
-directory — that is whatever was last built by hand — and never leave a suite
-skipping itself when a build is missing.
+## Changing this repository
 
-## UI consistency
+### Tests
+
+- **Run only the targeted tests that cover your change**, unless the user or
+  the task asks for broader coverage.
+- Pure unit tests run inside a sandbox: `npx vitest run test/<name>.test.ts`.
+- A single Electron suite runs with its tier's config, as CI does:
+  `npx vitest run --config vitest.browser.config.ts test/<name>.test.ts`
+  (or `vitest.serial.config.ts`). The default config also works.
+- `npm test` runs three tiers and summarises them
+  (`scripts/run-test-tiers.cjs`): `test:unit` (jsdom and Node, one worker per
+  core), `test:browser` (suites that launch Electron, a few at a time) and
+  `test:serial` (suites sharing machine-wide state such as the OS clipboard or
+  presentation windows, one at a time). A file's tier is derived from its
+  imports and the clipboard chords it sends (`test/testTiers.ts`), so a new
+  Electron suite needs no registration.
+- Run a full `npm test` only when explicitly required, and outside restricted
+  sandboxes. The integration suites bind localhost and launch real
+  Electron/Chromium, ffmpeg, importer, semaphore and filesystem-watcher
+  processes; in a sandbox they fail as misleading `EPERM`, timeouts, `EMFILE`
+  or null child-process exits. `npm test` has a fail-fast preflight for the
+  localhost restriction.
+- Desktop-app suites launch the real app from one shared electron-vite build
+  (`test/support/desktopApp.ts`), cached under the OS temp directory by source
+  hash, with every window hidden. **Never point a test at the checkout's
+  `out/`** (it is whatever was last built by hand), and never leave a suite
+  skipping itself when a build is missing.
+
+### UI consistency
 
 Every new UI element must match the rest of the application. Reuse the shared
-chrome and established component styles for all controls, including buttons,
-dropdowns, text fields, text areas, toggles, and color pickers. Do not ship a
-browser-native default or a one-off visual treatment; check the control's
-normal, hover, focus, disabled, and open states against neighboring UI before
-considering the work complete.
+chrome and established component styles for all controls: buttons, dropdowns,
+text fields, text areas, toggles, colour pickers. Do not ship a browser-native
+default or a one-off visual treatment. Check the control's normal, hover,
+focus, disabled and open states against neighbouring UI before calling the
+work complete.
 
-## Long-running operation feedback
+### Long-running operation feedback
 
 Any user-initiated operation that can take longer than roughly 500 ms must
-provide visible activity feedback. Keep fast operations quiet by delaying the
-indicator for 500 ms; if work is still running, use the shared status/progress
-chrome rather than inventing a one-off loader. Open, create, import, export,
-Save As, media processing, rendering, and similar filesystem or subprocess
-work all fall under this rule. Prefer specific, changing phase text that names
-the file or resource currently being read, written, copied, rendered, uploaded,
-or converted. Report determinate progress when totals are known, otherwise show
-an indeterminate indicator. Clear the busy state on success, cancellation, and
-failure, and leave a useful completion or error message where appropriate.
+show activity. This covers open, create, import, export, Save As, media
+processing, rendering and similar filesystem or subprocess work.
 
-An agent never talks to the Electron app directly, and should almost never
-touch `deck.json`. **You edit an HTML file; the editor watches it and syncs
-what you saved into the presentation.**
+- Delay the indicator 500 ms so fast operations stay quiet.
+- Use the shared status/progress chrome, never a one-off loader.
+- Prefer specific, changing phase text naming the file or resource being
+  read, written, copied, rendered, uploaded or converted.
+- Report determinate progress when totals are known, otherwise an
+  indeterminate indicator.
+- Clear the busy state on success, cancellation and failure, and leave a
+  useful completion or error message.
 
-## The loop
+### Reliability rules
+
+The September 2026 reliability review confirmed 23 editing, selection, undo
+and collaboration bugs, traced them to a handful of architectural seams, and
+left guards. These rules keep the seams closed.
+
+- **Comments are not invariants.** A rule another call site can silently
+  violate (coalesce-key ordering, mode exclusivity, teardown symmetry) must be
+  owned by a type or a single function, or asserted by a checker
+  (`renderInvariants.ts`, `selectionInvariants.ts`). If you are writing "must
+  not" or "must always" in a comment, add the assertion.
+- **New interaction ⟹ new fuzz op.** A change that adds a gesture, panel
+  control or editing mode adds an operation to the cross-context fuzz alphabet
+  (`test/crossContextFuzzBrowser.test.ts`) or the relevant fuzz walk, in the
+  same PR. Single-textbox fixtures hid cross-box selection bugs for months.
+- **Bug fixes land red-to-green.** No fix merges without the failing
+  real-input test that proves it. The `*Bugs.test.ts` suites show the
+  conventions: real CDP key and pointer input, soundness controls, `// BUG:`
+  markers while red.
+- **Measurement is not an edit.** Renderer observations (auto-height fits)
+  commit with `{ measurement: true }`: no undo slot, no dirty flag, no history
+  churn, no broadcast.
+- **Harness recoveries are findings.** Test helpers that repair lost
+  selections or sessions must record it (`recordRecovery`); a silent retry
+  hides exactly the bug class these suites exist to catch.
+- **Text-edit sessions** (each guarded by a test):
+  - Commit targets resolve by element id deck-wide, never through
+    `slideIndex` at fire time.
+  - A formatting, list or table commit *claims* the coalesce key
+    (`advanceClaimedTextEditKey`).
+  - Seals never run mid-IME-composition.
+  - `authoredTextHtml` strips every piece of editor-only chrome the session
+    stamps on the DOM.
+  - Everything `beginTextEdit` sets on a node, `commitTextEdit` removes.
+- **Collaborative editing:**
+  - The element being edited adopts remote html when nothing local is unsent
+    (`adoptRemoteEditedHtml`).
+  - Commits never re-assert a stale DOM over a store that moved past the
+    session's sync point.
+  - Remote decks landing mid-transaction are rebased, not applied
+    (`applyRemote`/`txnBase`).
+  - A rebuild that ends an edit session re-enters it with the caret restored
+    (`processEditReentry`).
+
+**OS-event input smoke tier** (`npm run test:osinput`,
+`test/osInputSmokeBrowser.test.ts`, `test/support/osInput.ts`). Every other
+browser tier injects input through CDP, which exercises Chromium's pipeline
+but nothing above it. This tier is macOS-only and opt-in
+(`RUN_OS_INPUT_SMOKE=1`; it never runs in CI). It launches the real desktop
+app in a visible frontmost window and sends genuine OS keystrokes and clicks
+through System Events, covering native menu and accelerator routing (real
+Cmd+B, Cmd+Z) and real inter-application focus loss. It needs Accessibility
+permission for the terminal app (System Settings > Privacy & Security >
+Accessibility); once opted in, a missing permission is a loud failure, never a
+silent skip. It steals keyboard and focus while it runs.
+
+### Code invariants
+
+- **Plots have one description**, `PlotSpecSchema` in `src/shared/deck.ts`.
+  Every surface reads it through `completePlotSpec` (`src/shared/plot.ts`):
+  `data-plot`, `slide-agent plot`, a mirror's `./deck plot` and the plot
+  dialog. Authored descriptions are strict (an unknown key is an error); decks
+  on disk are read leniently so an older build opens a newer deck. Adding a
+  field means: the schema; a line in `src/shared/plotReference.ts` (the brief,
+  `plot --help` and the capability are generated from it, and
+  `test/plotReference.test.ts` fails until the line exists); the drawing in
+  `src/shared/plotSvg.ts`; and a case in `test/plotKinds.test.ts`. Axis
+  arithmetic lives in `src/shared/plotScale.ts`. `plotProblems` is where
+  "valid but will not draw" is said, once, for every surface.
+- **The morph transition is named Morph** (it shipped as "Magic Move" until
+  2026-09). Its fields are `morphId`, `morphFromPrevious`, `morphDuration` and
+  `morphEasing`; its HTML attributes are `data-morph`,
+  `data-morph-from-previous` and `data-morph-duration`. Retired spellings
+  still load: `src/shared/fieldAliases.ts` maps them on the way in, for decks,
+  authored HTML and agent requests alike. Renaming a field means adding a row
+  there, never teaching a reader two names. Renaming what the user reads means
+  editing `MORPH_NAME` in `src/shared/featureNames.ts`, which every label,
+  tooltip and undo entry interpolates.
+
+### Reporting bugs
+
+When a bug in the editor, presenter, CLI, importers or exporters comes up
+(the user describes one, or you hit one), offer to write it up. Follow the
+`bug-report` skill in `.claude/skills/bug-report/SKILL.md`: pin the bug down,
+collect the environment, search `vsitzmann/deckwerk` for duplicates, show the
+user the exact title and body, and file with `gh` only after an explicit yes.
+Agents in other harnesses can read that file directly.
+
+## Authoring a deck
+
+### The loop
 
 ```bash
 slide-agent context                                    # 1. the outline
@@ -62,254 +165,329 @@ slide-agent inspect --html --selected > edit/work.html # 2. export a range
 #                                                        3. edit and save it
 ```
 
-Adding slides rather than changing them is a different file — `slide-agent new
-> edit/add.html`, which can only insert. See **Adding slides vs. changing
-them** below before you write either one.
+There is no fourth step. With the editor open, saving `edit/work.html` updates
+exactly those slides a moment later (a large file can take several seconds to
+lay out), as one named, undoable change. Keep editing and keep saving.
 
-That is the whole thing. There is no fourth step: with the editor open, saving
-`edit/work.html` updates exactly those slides a moment later (a large file can
-take several seconds to lay out), as one named,
-undoable change. Keep editing and keep saving.
+1. **`context` is the map**: every slide in order with its id and title, the
+   text roles the deck uses, and whether the editor is live. It takes no
+   flags and always covers the whole deck. Use it to find "the middle of the
+   talk" without reading the talk.
+2. **`inspect --html` is the export**: a complete web page that, opened in a
+   browser, *is* the slide at its true 1920×1080, with the deck's `theme.css`
+   and real assets. It is the same document the editor measures, so what the
+   browser shows is what the deck gets (checked slide by slide against the
+   projector's renderer). Reload to see a change; save to put it in the deck.
+3. **Edit it as a web page**: flexbox, grid, semantic HTML. The browser
+   computes the geometry and the editor bakes it into ordinary draggable
+   objects. Adding, deleting and reordering `<section>`s adds, deletes and
+   reorders those slides. Slides outside the exported range are never touched.
 
-**1. `context` — the map.** Every slide in order with its id and its title, the
-text roles this deck actually uses, and whether the editor is live. This is how
-you find "the middle of the talk" without reading the talk. It takes no flags:
-it is always the whole deck.
+**Naming a slide.** Wherever a command takes `--slide`, it takes the slide's
+id *or* its 1-based number: the number the editor's rail shows, that `context`
+and `comments` print, and that a person says aloud. "My slide 44 is ugly" is
+`--slide 44`; with its neighbours, `--slide 43,44,45`.
 
-**Naming a slide.** Anywhere a command takes `--slide`, it takes the slide's id
-*or* its 1-based number — the number the editor's rail shows, the number
-`context` and `comments` print, and the number a person says out loud. So "my
-slide 44 is ugly" is `--slide 44`, and that slide with its neighbours is
-`--slide 43,44,45`. You never have to look up an id to act on a number.
+Two rules about the file:
+
+- **Keep it in `edit/`.** Its `<base href="../">` is what makes
+  `assets/figure.png` and `theme.css` resolve; moved, the page stops looking
+  like the slide.
+- **Re-read it after each sync.** After every successful sync the editor
+  rewrites the file in place: each new `<section>` gets the `data-slide-id`
+  the compile assigned, and the scope marker is updated to what the file now
+  governs. This makes the loop idempotent (saving the same file again replaces
+  those slides rather than inserting them twice), and it means dropping a
+  section deletes that slide on the next save. Do not edit a stale copy.
 
 ### Resolve the visual direction before creating slides
 
-Treat the existing deck as the default style brief. When it has a coherent visual
-language, match its typography, palette, spacing, density, composition, imagery,
-diagram treatment, and overall level of ornament unless the user asks for a
-restyle. New slides should feel native to the deck, not like a separate template
-or a sales pitch. "Professional" does not mean elaborate: do not add decorative
-cards, gradients, badges, oversized marketing copy, or other visual flourish just
-to make a slide look designed.
+Treat the existing deck as the default style brief. When it has a coherent
+visual language, match its typography, palette, spacing, density, composition,
+imagery, diagram treatment and level of ornament, unless the user asks for a
+restyle. New slides should feel native to the deck, not like a separate
+template or a sales pitch. "Professional" does not mean elaborate: do not add
+decorative cards, gradients, badges or oversized marketing copy to make a
+slide look designed.
 
-Before creating slides, make sure the intended style is actually constrained by
-either the user's request or clear examples in the existing deck. If it is, proceed
-without asking and follow that direction. If it is not — for example, the deck is
-blank, visually inconsistent, or too sparse to establish a precedent — ask the
-user one brief question about the desired style before authoring. Offer a small
-number of concrete directions when helpful, including a basic or understated
-option. Do not silently choose a more elaborate aesthetic.
+If neither the user's request nor clear examples in the deck constrain the
+style (the deck is blank, inconsistent, or too sparse to set a precedent), ask
+the user one brief question before authoring. Offer a few concrete directions,
+including a basic, understated one. Never silently choose a more elaborate
+aesthetic. If the style is constrained, proceed without asking.
 
-**2. `inspect --html` — the export.** A complete web page: **open it in a
-browser and it is the slide**, at its true 1920×1080, with the deck's own
-`theme.css` and its real assets. Use that. Reload to see a change, save to put
-it in the deck. It is the same document the editor measures, so what the
-browser shows you is what the deck gets — that is checked, slide by slide,
-against the projector's own renderer.
-
-**3. Edit it as a web page.** Flexbox, grid, semantic HTML; the browser
-computes the geometry and the editor bakes it into ordinary draggable objects.
-Add, delete and reorder `<section>`s and the deck gains, loses and reorders
-those slides — the file *is* the document for the range it was exported with.
-Slides outside that range are never touched.
-
-Two rules about the file itself:
-
-- **Keep it in `edit/`.** Its `<base href="../">` is what makes
-  `assets/figure.png` and `theme.css` resolve; move it and the page stops
-  looking like the slide.
-- **Save it as often as you like.** After every successful sync the file is
-  rewritten in place: each new `<section>` gets the `data-slide-id` the compile
-  assigned, and the scope marker is updated to what the file now governs. That
-  is what makes the loop idempotent — saving or applying the same file again
-  replaces those slides rather than inserting them a second time — and it means
-  dropping a section (its id now recorded) deletes that slide on the next save.
-  Re-read the file after a sync rather than editing a stale copy of it.
-
-If `apply` times out, **do not apply again**: the editor may still land the
-change. Check `slide-agent context` for the outline first — the id write-back
-makes an accidental double-apply harmless only once the file has been stamped.
-
-## Adding slides vs. changing them
+### Adding slides vs. changing them
 
 These are two different files, and picking the wrong one is how a slide gets
-destroyed. Decide which you are doing *before* you open an editor:
+destroyed. Decide which you are doing *before* you open an editor.
 
 | Intent | The file to write | What a save does |
 | --- | --- | --- |
 | Add slides | `slide-agent new > edit/add.html` | only ever inserts |
 | Change, reorder or remove existing slides | `slide-agent inspect --html --slide … > edit/work.html` | replaces, inserts, deletes and reorders the range it names |
 
-**`slide-agent new` is the one to reach for when adding.** It writes the same
-browser-openable skeleton as an export — the canvas box, `theme.css`, the type
-rules, the `<base>` — but with no slide ids and no scope marker, so nothing in
-the deck is at risk however you edit it. `--count <n>` gives you n starter
-sections. `apply --after <slideId>` places them somewhere other than the end.
+**Use `slide-agent new` to add.** It writes the same browser-openable skeleton
+as an export (canvas box, `theme.css`, type rules, `<base>`) but with no slide
+ids and no scope marker, so nothing in the deck is at risk however you edit
+it. `--count <n>` gives n starter sections; `--layout <id>` writes sections
+that already carry that layout's slots; `apply --after <slideId>` places them
+somewhere other than the end. Untouched starter sections are ignored, so
+redirecting `new` into `edit/` and editing in place is safe.
 
-**Never copy an export to author new slides.** This is the mistake that bites:
-an export carries a `slide-editor-scope` marker in its `<head>` recording the
-slides it governs, and a copy inherits it. Replace that copy's contents with
-your new slide and saving it does not add a slide — it **deletes** every slide
-the original exported. Use `new` instead; the copy has no advantage over it.
+**Never copy an export to author new slides.** An export carries a
+`slide-editor-scope` marker in its `<head>` recording the slides it governs,
+and a copy inherits it. Replace the copy's contents with a new slide and
+saving does not add a slide: it **deletes** every slide the original exported.
 
-Inside an exported file, three rules decide everything, and the file states
-them in a comment next to its marker:
+Inside an exported file three rules decide everything (the file states them in
+a comment next to its marker):
 
-- editing inside a section that has a `data-slide-id` — **replaces** that slide
-- a section with `class="slide"` and no `data-slide-id` — **adds** a slide
-- removing a section that was exported here — **deletes** that slide
+- Editing inside a section that has a `data-slide-id` **replaces** that slide.
+- A section with `class="slide"` and no `data-slide-id` **adds** a slide.
+- Removing a section that was exported here **deletes** that slide.
 
-So to add a slide *next to* slide 44, keep slide 44's section exactly where it
-is and put a new id-less section beside it. Duplicating slide 44's section to
-get a starting point only works if you **delete the copy's `data-slide-id`** —
-leave it in and the file names one slide twice, which is refused.
+To add a slide next to slide 44, keep slide 44's section where it is and put a
+new id-less section beside it. If you duplicate slide 44's section as a
+starting point, **delete the copy's `data-slide-id`**; left in, the file names
+one slide twice, which is refused.
 
-**Check what actually happened.** Every `apply` reports a `changes` object —
-`replaced`, `inserted`, `deleted`, `moved`, each naming ids. Read it. If
-`deleted` is not empty and you did not mean to delete a slide, undo in the
-editor (the sync is one undo entry) before saving that file again. On a watched
-save the editor's status message says the same thing.
+### Check what happened
 
-`slide-agent validate` reports `themeDrift`: every text box the theme cannot
-fully style, because it names no role or sets a font, size, weight or colour
-of its own. Like `overflows` it is a checklist — a deliberate one-off shows up
-too — and an empty list means the slide follows the deck's design.
+- **Read `changes`.** Every `apply` reports `replaced`, `inserted`, `deleted`
+  and `moved`, each naming ids; a watched save says the same in the editor's
+  status message. If `deleted` is not empty and you did not mean to delete a
+  slide, undo in the editor (the sync is one undo entry) before saving that
+  file again.
+- **Know when a save has landed.** The editor stamps the assigned ids into
+  your file after each successful sync. Until then the save is still
+  compiling; a page with much text or many sections can take ten seconds or
+  more. Rather than poll, run `slide-agent apply . --html edit/work.html`
+  after saving: with the editor open it hands the file to the editor, waits
+  for that one compile, and prints `changes`. The editor compiles a given
+  document once, so the watched save and the apply do not add up.
+- **If `apply` times out, do not apply again.** The editor may still land the
+  change. Check `slide-agent context` first; the id write-back makes a double
+  apply harmless only once the file has been stamped.
+- **With the editor closed** there is no watcher. `slide-agent apply . --html
+  edit/work.html` does the identical thing explicitly.
+- **Fix `overflows`.** `apply`'s reply lists every text element in the applied
+  slides whose content still spills past its box after auto-fit has settled,
+  with how far (`beyond`, in canvas pixels) and the size auto-fit reached. A
+  non-empty list means clipped text: shorten the text, enlarge the box, reduce
+  the size, or set `data-autofit="true"`. Do not render a PNG to look for it.
+- **Name the change.** Every generated authoring page contains
+  `<meta name="deckwerk-change-label" content="">`. Fill `content` with a
+  concise description of the intent before saving, so History records the work
+  and not the transport filename. Left empty, DeckWerk derives a structural
+  label such as `Added 2 slides`.
 
-`slide-agent validate` also reports `overflows`: every element whose authored
-box extends past the canvas, from geometry alone. Deliberate bleeds show up
-there too — the list is a checklist, not an error. Scope it to the slides you
-are actually editing with `--slide <id|number>` (repeatable, or comma-separated) or
-`--selected`; structural `errors` stay deck-wide either way.
+`slide-agent validate` adds three checklists. Each also lists deliberate
+cases, so an entry is a prompt to look, not an error.
 
-**Use the deck's layouts and text roles before anything else.** Name a layout
-on the `<section>` (`data-layout="standard"`, `"title"`, or one of the deck's
-own from `style.layouts` in `context`) and a slot on each box
-(`data-layout-slot="title"`, `body`, `body-2`, `caption`…): the layout places
-the box and the theme styles it, so the slide follows every later design
-change. Pick the layout whose slots match the content — two columns are
-`body` and `body-2` — and write everything a slot holds inside its one box:
-sub-headings, paragraphs and lists all become that slot's single editable text
-box (a sub-heading arrives as a bold paragraph). A slot left empty beside
-boxes of your own is the structure to avoid; `apply` warns about it and lists
-the layouts that would fit, and `data-layout="freeform"` is the choice when
-none does. `slide-agent new [--layout <id>]` writes sections that already
-carry the slots. A picture with a caption is written as
-`<figure><img …><figcaption>…</figcaption></figure>`: the caption becomes the
-picture's attached caption box — the one the editor adds under a pasted
-picture — in the theme's caption type, kept against the picture as it moves. Write
-the `<figcaption>` before the picture, or lay the figure out as a row, and the
-caption stays above or beside it instead of below (`data-caption-side` on an
-exported caption says which: `top`, `left` or `right`). A
-caption written as a paragraph, or inside a column's slot, is not attached to
-anything. Never push text about with a margin, padding or indent on the
-paragraphs inside a text box: the editor has no control for them, so `apply`
-drops them and says so. When a column holds text and a picture, the text goes
-first in the slot and the picture is placed below it. The gap between
-paragraphs is `data-paragraph-spacing` on the box. A slot's text box is always painted behind the pictures, captions,
-tables and plots of its slide, so those stay easy to select; `apply` also
-warns when a page of your own names no layout, or sets text under a picture
-that is not its `<figcaption>`. Content that fits no slot is a box of your own with a role class
-(`role-title`, `role-heading`, `role-body`, `role-caption`) and no font, size
-or colour set on it. Text that names no role is given one from its tag or
-size, and anything that differs from the role is kept as an override — both
-are listed in `apply`'s `warnings` and under `themeDrift` in `validate`, and
-the next theme change replaces such overrides.
+- `overflows`: every element whose authored box extends past the canvas, from
+  geometry alone (deliberate bleeds appear too).
+- `themeDrift`: every text box the theme cannot fully style, because it names
+  no role or sets a font, size, weight or colour of its own. An empty list
+  means the slide follows the deck's design.
+- `importGaps`: content that came in as a placeholder (see
+  [Repair import gaps](#repair-import-gaps)).
 
-**Write semantic markup; put reusable classes in `theme.css`.** The walk bakes
-layout from any CSS, keeps a dissolving container's paint (background, border,
-radius) wherever it was styled, keeps a `<ul>`/`<ol>` as one list object, and
-preserves a container that mixes prose with blocks verbatim rather than losing
-the prose. What it cannot do is carry a file-local `<style>` block into the
-deck: text colour and fonts from such classes affect only the preview, so
-define them in `theme.css`, which the deck actually loads.
+Scope it to the slides you are editing with `--slide <id|number>` (repeatable
+or comma-separated) or `--selected`; structural `errors` stay deck-wide.
+
+Use `slide-agent capabilities` for the data attributes that carry builds,
+Morph, crops, video trim and KaTeX. Use `render` only when you want a PNG to
+look at.
+
+### Layouts, slots and text roles
+
+**Use the deck's layouts and text roles before anything else.** The layout
+places each box and the theme styles it, so the slide follows every later
+design change.
+
+- **Name a layout on the `<section>`**: `data-layout="standard"`, `"title"`,
+  or one of the deck's own from `style.layouts` in `context`. Pick the layout
+  whose slots match the content; two columns are `body` and `body-2`. Use
+  `data-layout="freeform"` when none fits.
+- **Name a slot on each box**: `data-layout-slot="title"`, `body`, `body-2`,
+  `caption`… Write everything a slot holds inside its one box: sub-headings,
+  paragraphs and lists become that slot's single editable text box (a
+  sub-heading arrives as a bold paragraph).
+- **Do not leave a slot empty beside boxes of your own.** `apply` warns and
+  lists the layouts that would fit.
+- **Content that fits no slot** is a box of your own with a role class
+  (`role-title`, `role-heading`, `role-body`, `role-caption`) and no font,
+  size or colour set on it. Text that names no role is given one from its tag
+  or size, and anything that differs from the role is kept as an override.
+  Both are listed in `apply`'s `warnings` and under `themeDrift`, and the next
+  theme change replaces such overrides.
+- **A picture with a caption** is
+  `<figure><img …><figcaption>…</figcaption></figure>`. The caption becomes
+  the picture's attached caption box (the one the editor adds under a pasted
+  picture), in the theme's caption type, kept against the picture as it moves.
+  Write the `<figcaption>` before the picture, or lay the figure out as a row,
+  and the caption stays above or beside it (`data-caption-side` on an exported
+  caption says which: `top`, `left` or `right`). A caption written as a
+  paragraph, or inside a column's slot, is attached to nothing.
+- **Never push text about with a margin, padding or indent on the paragraphs
+  inside a text box.** The editor has no control for them, so `apply` drops
+  them and says so. The gap between paragraphs is `data-paragraph-spacing` on
+  the box.
+- **When a column holds text and a picture**, the text goes first in the slot
+  and the picture is placed below it.
+- A slot's text box is always painted behind the pictures, captions, tables
+  and plots of its slide, so those stay easy to select. `apply` also warns
+  when a page of your own names no layout, or sets text under a picture that
+  is not its `<figcaption>`.
+
+**Write semantic markup; put reusable classes in `theme.css`.** The compile
+bakes layout from any CSS, keeps a dissolving container's paint (background,
+border, radius) wherever it was styled, keeps a `<ul>`/`<ol>` as one list
+object, and preserves a container that mixes prose with blocks verbatim. It
+cannot carry a file-local `<style>` block into the deck: text colour and fonts
+from such classes affect only the preview. Define them in `theme.css`, which
+the deck loads.
+
+**Edit style attributes as attributes, not as text.** The export
+entity-escapes quotes inside `style="…"`, so a font stack reads
+`font-family:&quot;Avenir&quot;, sans-serif`. A regex that scans for `;` stops
+inside `&quot;` and leaves a truncated declaration. The failure is silent: the
+browser's CSS parser treats the dangling quote as an unterminated string and
+swallows every declaration after it, so the compile bakes defaults for
+properties you never touched. Parse the file with a real HTML parser, or treat
+`&quot;` and `&#39;` as atoms in any pattern that edits a style attribute.
+Deck-wide restyles rarely need this: delete the inline declaration and put the
+replacement in `theme.css`.
 
 ### What your markup becomes
 
 Everything below arrives as an ordinary object you can drag, restyle and pair
-with Morph. Write the markup you would write anyway — this is what it
-turns into, not a list of things to opt into.
+with Morph. Write the markup you would write anyway.
 
-- **Text** — any text-bearing tag: headings, `<p>`, `<blockquote>`, `<li>`,
-  `<dt>`/`<dd>`, `<figcaption>`, `<small>`, `<cite>`, and their inline markup.
-  A `<ul>`/`<ol>` stays one object, markers and all, and a hand-written
-  `<table>` becomes an editable deck table with the column widths the browser
-  measured. The player draws an unstyled table as a plain 1px grid; a
-  designed table resets that first (`.results th, .results td { border: 0 }`
-  in `theme.css`) and then adds only the rules it wants.
-- **Equations** — write every equation, symbol and formula as LaTeX inside
-  the text it belongs to: `$…$` inline, `$$…$$` for a display equation on its
-  own line, and `\$` for a literal dollar sign. KaTeX renders it in the
-  editor, the player and exports, and the source stays editable. Never build
-  maths from `<sub>`/`<sup>`, Unicode symbols, positioned text boxes, an
-  inline SVG or a picture of an equation. `slide-agent capabilities latex`
-  has a worked example.
-- **Media** — `<img>` and `<video>`. A border, a radius, a circular mask, a
-  ring shadow or a backdrop colour on the media *or on a frame that wraps only
-  that media* becomes the picture's own, so a framed photograph is one object
-  rather than a picture with a ring floating beside it. The deck paints a
-  media border inside the box, so the frame lands on the picture's outer edge
-  rather than just outside it.
-- **Crops** — `object-fit: cover/contain` with an `object-position` that is
-  not the default is a crop, and it is measured into the deck's own
-  `sourceBox`, so the framing you chose is what the crop tool picks up when
-  someone nudges the picture inside its window. A circular mask always
-  becomes a crop for the same reason. Plain centred `cover` stays implicit, so
-  the picture keeps re-covering when its box is resized.
-- **Shapes** — a `<div>` with a background or a border becomes a rect or an
-  ellipse behind its children. An inline `<svg>` that draws exactly *one*
-  primitive (`rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
-  `polyline`) becomes that shape: a `<line>` with `marker-end` is a real
-  arrow, angle and all, and a single `<path>` keeps its `d` and its viewBox.
-- **Plots** — `<div data-element="plot" data-plot='{…}' style="width:780px;
-  height:470px;">` is a plot drawn from the JSON in `data-plot`, in the deck's
-  plot style. It needs a width and a height; anything inside the div is
-  scenery and is redrawn. One description covers lines over a shared x
-  (`xValues` + `values` per series), series with their own points
-  (`points: [[x, y], …]`), and grouped, stacked, upright or sideways bars
-  (`"kind":"bar"`, `stacked`, `orientation`, `totals`), with per-series
-  `line`, `marker`, `hollow`, `labels` and `pattern`, and `yScale: "log"` and
-  `yTicks` on the axes. A field the plot does not know is an error. The plot
-  stays an object: a human double-clicks it to edit data and colours.
-  `slide-agent plot [deck] spec.json [--size WxH]` validates a description
-  and prints the markup with its drawing, and `slide-agent plot --help` lists
-  every field with its default. Use it instead of drawing a chart as an
-  `<svg>`, which would import as an inert region.
-- **Decoration** — `::before`/`::after` come across too: solid paint as a
-  shape, a gradient bar, a shadowed chip, a border-triangle arrowhead or a
+- **Text**: any text-bearing tag (headings, `<p>`, `<blockquote>`, `<li>`,
+  `<dt>`/`<dd>`, `<figcaption>`, `<small>`, `<cite>`) and its inline markup. A
+  `<ul>`/`<ol>` stays one object, markers and all. A hand-written `<table>`
+  becomes an editable deck table with the column widths the browser measured.
+  The player draws an unstyled table as a plain 1px grid; a designed table
+  resets that first (`.results th, .results td { border: 0 }` in `theme.css`)
+  and then adds only the rules it wants.
+- **Equations**: write every equation, symbol and formula as LaTeX inside the
+  text it belongs to: `$…$` inline, `$$…$$` for a display equation on its own
+  line, `\$` for a literal dollar sign. KaTeX renders it in the editor, the
+  player and exports, and the source stays editable. Never build maths from
+  `<sub>`/`<sup>`, Unicode symbols, positioned text boxes, an inline SVG or a
+  picture of an equation. `slide-agent capabilities latex` has an example.
+- **Media**: `<img>` and `<video>`. A border, radius, circular mask, ring
+  shadow or backdrop colour on the media, *or on a frame that wraps only that
+  media*, becomes the picture's own, so a framed photograph is one object. The
+  deck paints a media border inside the box, so the frame lands on the
+  picture's outer edge.
+- **Crops**: `object-fit: cover/contain` with a non-default `object-position`
+  is a crop, measured into the deck's own `sourceBox`, so the crop tool picks
+  up the framing you chose. A circular mask always becomes a crop. Plain
+  centred `cover` stays implicit, so the picture keeps re-covering when its
+  box is resized.
+- **Shapes**: a `<div>` with a background or border becomes a rect or ellipse
+  behind its children. An inline `<svg>` that draws exactly *one* primitive
+  (`rect`, `circle`, `ellipse`, `line`, `path`, `polygon`, `polyline`) becomes
+  that shape: a `<line>` with `marker-end` is a real arrow, and a single
+  `<path>` keeps its `d` and its viewBox.
+- **Plots**: `<div data-element="plot" data-plot='{…}' style="width:780px;
+  height:470px;">` is drawn from the JSON in `data-plot`, in the deck's plot
+  style. It needs a width and a height; anything inside the div is scenery and
+  is redrawn. One description covers lines over a shared x (`xValues` plus
+  `values` per series), series with their own points (`points: [[x, y], …]`),
+  and grouped, stacked, upright or sideways bars (`"kind":"bar"`, `stacked`,
+  `orientation`, `totals`), with per-series `line`, `marker`, `hollow`,
+  `labels` and `pattern`, and `yScale: "log"` and `yTicks` on the axes. An
+  unknown field is an error. The plot stays an object: a human double-clicks
+  it to edit data and colours. `slide-agent plot [deck] spec.json [--size
+  WxH]` validates a description and prints the markup with its drawing;
+  `slide-agent plot --help` lists every field with its default. **Use a plot
+  instead of drawing a chart as an `<svg>`**, which imports as an inert
+  region.
+- **Decoration**: `::before`/`::after` come across too: solid paint as a
+  shape; a gradient bar, a shadowed chip, a border-triangle arrowhead or a
   `content:"→"` as a styled text object, painted in front of or behind its
   owner as the CSS said.
-- **Backgrounds** — a photograph or gradient on a container that dissolves is
+- **Backgrounds**: a photograph or gradient on a container that dissolves is
   kept as a painted box underneath the words it was behind.
 
 ### What to avoid
 
-These still import, but as an inert `data-element="html"` region — movable and
-resizable, editable only by rewriting the markup (`validate` lists them as
-`importGaps`):
+These import as an inert `data-element="html"` region: movable and resizable,
+but editable only by rewriting the markup. `validate` lists them as
+`importGaps`.
 
 - **A multi-primitive inline SVG.** A boxes-and-arrows diagram drawn as one
   `<svg>` is a picture to the deck. Build it from divs and one-primitive SVGs
   and every box, label and arrow stays editable.
-- **`clip-path` and `mask-image`.** A clipped triangle or a masked panel is
-  preserved whole rather than quietly flattened to the rectangle underneath.
+- **`clip-path` and `mask-image`.** A clipped triangle or masked panel is
+  preserved whole rather than flattened to the rectangle underneath.
 - **`<canvas>`, `<iframe>`, form controls.**
-- **A container that mixes loose prose with block children** — usually a block
+- **A container that mixes loose prose with block children**, usually a block
   element inside a `<p>`, which the HTML parser closes early. Wrap the prose.
+
+Two things are silently *lost*, so the compile reports them as warnings:
+
+- `transform: scale()`/`skew()`. Only rotation survives; size the element
+  directly.
+- `backdrop-filter`. Use a translucent fill.
+
+CSS columns are not lost, but each column becomes its own text box.
+
+### Figures and media
+
+**Generate figures as SVG, never as PNG.** Any figure you make yourself (a
+diagram, a schematic, a chart from a script, an illustration) is an `.svg`
+file placed with `<img src="assets/fig.<hash>.svg">`. An SVG stays sharp at
+any size on the projector, and the user can take it out of the deck with Copy
+as SVG and edit it in a drawing app; a PNG can do neither.
+
+- Do not render a figure to PNG, JPEG or WebP, and do not rasterise a vector
+  you already have. In matplotlib: `plt.savefig("fig.svg")`.
+- **Keep the file self-contained and plain**: real shapes and `<text>`, no
+  embedded bitmaps, scripts or links to outside files.
+- **Group what belongs together** in `<g>` elements with a descriptive `id`,
+  one per panel, axis, legend, series, or box with its label
+  (`<g id="legend">`, `<g id="encoder-block">`), nested where the figure is. A
+  drawing app shows each group as a named layer, so the user moves or restyles
+  a whole part at once instead of picking through hundreds of loose shapes. In
+  matplotlib, `artist.set_gid("…")` names the group an artist is written into.
+- **Raster formats are for what is raster to begin with**: a photograph, a
+  screenshot, a figure taken from a paper.
+- This rule is about figures that are a single picture. A chart of data is
+  better as a plot element, and a diagram whose boxes should stay individually
+  editable as divs and one-primitive SVGs.
+
+**Import media with `asset import`**, not by copying files yourself:
+
+```bash
+slide-agent asset import ~/talks/millivid ~/Downloads/teaser.mov
+```
+
+It dedupes by content hash, probes dimensions and duration, keeps vectors and
+PDFs as vectors, and transcodes video Chromium cannot decode (otherwise a
+silent black box on the projector). It returns deck-relative `src` paths ready
+to use. One unsupported file does not lose the rest of a batch; check
+`failures`.
+
+Research, figure extraction and citation lookup are yours, not the editor's. A
+reference is an ordinary text element ("SIREN, Sitzmann et al."); there is no
+bibliography system.
 
 ### Interactive pages: the `web` element
 
-Everything above is static by design — the compile strips `<script>`, `<iframe>`
-and event handlers before it measures a page, and what it produces are inert
-objects. Content that needs JavaScript (an interactive chart, a slider-driven
-demo, a page somebody already built such as a Claude artifact) is a different
-kind of object: a **web element**, a complete HTML document shown live inside
-its box in a sandboxed frame.
+Everything above is static by design: the compile strips `<script>`,
+`<iframe>` and event handlers before it measures a page. Content that needs
+JavaScript (an interactive chart, a slider-driven demo, a page somebody
+already built such as a Claude artifact) is a **web element**: a complete HTML
+document shown live inside its box in a sandboxed frame.
 
-**Keep only the interactive thing inside the box.** The title, the caption,
-the takeaway are ordinary slide text — they follow the theme, they can be
-restyled, they read in the outline, they export to PDF. So author the page for
-*its box* (the chart, the slider, the demo — no heading of its own), stage it,
-and place it in an authoring page beside real text:
+**Keep only the interactive thing inside the box.** The title, caption and
+takeaway are ordinary slide text: they follow the theme, read in the outline
+and export to PDF. Author the page for *its box* (no heading of its own),
+stage it, and place it in an authoring page beside real text:
 
 ```bash
 slide-agent web add . chart.html --size 1680x780 --title "Training curves"
@@ -328,139 +506,75 @@ slide-agent web add . chart.html --size 1680x780 --title "Training curves"
 ```
 
 `web add` copies the page to `assets/web/<name>.<hash>.html`, writes a small
-runtime into it, runs it once at the box size (see `web check` below — the
-reply carries the same `problems`), and captures a poster for thumbnails and
-PDF. The div's CSS box is its geometry like any element;
-`data-interactive="false"` makes clicks on the page advance the deck instead
-of reaching the page.
+runtime into it, runs it once at the box size (the reply carries the same
+`problems` as `web check`), and captures a poster for thumbnails and PDF. The
+div's CSS box is its geometry like any element. `data-interactive="false"`
+makes clicks on the page advance the deck instead of reaching the page.
 
-A page that *is* a whole slide — a finished artifact with its own title —
-goes in as one full-canvas slide instead:
-
-```bash
-slide-agent web import . page.html --after 12 --title "Papers per year"
-```
-
-**Iterating on a page.** Do not import it again — that is a second slide.
-`slide-agent web replace . 12 page.html` swaps the document behind slide 12's
-web element for the new version (new hash, fresh poster at the element's size,
-old files removed). For a box you placed yourself, `web add` the new version
-and change `data-src`/`data-poster` in your authoring page.
-
-**Test the page before importing it.** `render` shows a page at rest; it
-cannot tell you a script threw. `slide-agent web check page.html
-[--screenshot shot.png]` runs the page headlessly in a 1920×1080 frame with
-the bridge in place and reports script errors, content that does not fit the
-box, every network request it would make (refused, as an offline venue would
-refuse them), and whether it uses `window.deckwerk`. A non-zero exit lists
-the problems; fix them, re-check, then import. Write page files with a
-file-writing tool or a *quoted* heredoc (`<<'EOF'`): an unquoted heredoc lets
-the shell expand `${…}` inside your JavaScript before the file is written.
+- **A page that is a whole slide** (a finished artifact with its own title)
+  goes in as one full-canvas slide:
+  `slide-agent web import . page.html --after 12 --title "Papers per year"`.
+- **To iterate, do not import again**; that is a second slide.
+  `slide-agent web replace . 12 page.html` swaps the document behind slide
+  12's web element (new hash, fresh poster at the element's size, old files
+  removed). For a box you placed yourself, `web add` the new version and
+  change `data-src`/`data-poster` in your authoring page.
+- **Test the page before importing it.** `render` shows a page at rest and
+  cannot tell you a script threw. `slide-agent web check page.html
+  [--screenshot shot.png]` runs the page headlessly in a 1920×1080 frame with
+  the bridge in place and reports script errors, content that does not fit
+  the box, every network request it would make (refused, as an offline venue
+  would refuse them), and whether it uses `window.deckwerk`. A non-zero exit
+  lists the problems; fix, re-check, then import.
+- **Write page files with a file-writing tool or a quoted heredoc**
+  (`<<'EOF'`). An unquoted heredoc lets the shell expand `${…}` inside your
+  JavaScript.
 
 What the page can and cannot do:
 
-- It runs with `sandbox="allow-scripts"` and nothing else: scripts, yes; no
-  access to the deck, the app, other slides, popups, or navigation. Remote
-  URLs as `src` are refused. Assume **no network while presenting** — inline
-  data, images (data: URIs) and fonts, or accept the fallback font.
+- It runs with `sandbox="allow-scripts"` and nothing else: no access to the
+  deck, the app, other slides, popups or navigation. Remote URLs as `src` are
+  refused. Assume **no network while presenting**: inline data, images (data:
+  URIs) and fonts, or accept the fallback font.
 - Design it for its box, normally the 1920×1080 canvas, with no scrolling. A
   page authored for a browser window usually needs one fixed-size stage that
   it scales to the viewport.
 - `window.deckwerk` (from the injected runtime) gives it `onActive(fn)`,
-  `onInactive(fn)`, `onStep(fn)` — `fn({ step, steps })` — and `next()` /
+  `onInactive(fn)`, `onStep(fn)` with `fn({ step, steps })`, and `next()` /
   `prev()`, so a page can start an animation when its slide appears or drive
-  the deck's builds. Navigation keys the page leaves unhandled are forwarded to
-  the deck, so a focused page never traps the presenter; a page that wants the
-  arrows calls `preventDefault`.
+  the deck's builds. Navigation keys the page leaves unhandled are forwarded
+  to the deck, so a focused page never traps the presenter; a page that wants
+  the arrows calls `preventDefault`.
 - Nothing inside is a slide object: no inspector restyling, Morph, auto-fit or
   overflow checks. When the *content* could be ordinary slides, make ordinary
-  slides — they stay editable and the design stays consistent.
+  slides.
 - On the editor canvas the page shows as its poster so it can be selected and
-  dragged; a human double-clicks it (or uses Props → "Interact with page") to
-  run it in place, and Escape or a click elsewhere returns to editing. While
+  dragged. A human double-clicks it (or uses Props → "Interact with page") to
+  run it in place; Escape or a click elsewhere returns to editing. While
   presenting it is always live.
-- The page does not load the deck's `theme.css`: carry the deck's fonts and
-  colours into the page yourself so it does not look pasted in.
+- The page does not load the deck's `theme.css`. Carry the deck's fonts and
+  colours into the page yourself.
 
-And two that are silently *lost*, so the compile reports them as warnings
-instead: `transform: scale()`/`skew()` (only rotation survives — size the
-element directly) and `backdrop-filter` (use a translucent fill). CSS columns
-are not lost, but each column becomes its own text box.
+### What not to do
 
-**Edit style attributes as attributes, not as text.** The export entity-escapes
-quotes inside `style="…"` — a font stack reads
-`font-family:&quot;Avenir&quot;, sans-serif`. A regex that scans for `;` will
-stop inside `&quot;` and leave a truncated declaration behind, and the failure
-is silent and worse than it looks: the browser's CSS parser treats the dangling
-quote as an unterminated string and swallows every declaration after it
-(`text-align`, `color`, …), so the compile quietly bakes defaults for
-properties you never meant to touch. Parse the file with a real HTML parser, or
-at minimum treat `&quot;`/`&#39;` as atoms in any pattern that edits a style
-attribute. Deck-wide restyles rarely need this at all: delete the inline
-declaration entirely and put the replacement in `theme.css`.
-
-**Know when a save has landed.** The editor stamps the assigned ids into
-your file after each successful sync — a new section gains `data-slide-id`
-and the scope marker in `<head>` lists the slides the file now governs. Until
-that happens the save is still compiling (a page carrying much text or many
-sections can take ten seconds or more). If you would rather not poll, run
-`slide-agent apply . --html edit/work.html` after saving: with the editor open
-it hands the file to the editor, waits for that one compile, and prints the
-`changes` it made. The editor compiles a given document once, so the watched
-save and the apply do not add up.
-
-The starter sections `slide-agent new` writes are ignored until you change
-them — saving the untouched skeleton adds nothing — so redirecting `new` into
-`edit/` and editing the file in place is safe.
-
-With the editor **closed** there is no watcher, so apply the same file
-explicitly, which does the identical thing:
-
-```bash
-slide-agent apply . --html edit/work.html
-```
-
-Every generated authoring page contains
-`<meta name="deckwerk-change-label" content="">`. Fill its `content` with a
-concise description of the intent before saving so History records the work,
-not the transport filename. When it is empty, DeckWerk derives a structural
-label such as `Added 2 slides`.
-
-Its JSON reply includes `overflows`: every text element in the applied slides
-whose content still spills past its box after auto-fit has settled, with how
-far (`beyond`, in canvas pixels) and the size auto-fit reached. A non-empty
-list means the slide clips text — fix it (shorter text, a bigger box, a
-smaller size, or `data-autofit="true"`) rather than rendering a PNG to look
-for it.
-
-Use `slide-agent capabilities` for the data attributes that carry builds,
-Morph, crops, video trim and KaTeX. Use `render` only when you want a PNG to
-look at.
-
-## What not to do any more
-
-The JSON transaction API below still works, and everything still lands through
-it — but it is **no longer the way to author slides**, and reaching for it is
-usually a mistake:
+The JSON transaction API still works, and everything lands through it, but it
+is **not the way to author slides**.
 
 - **Do not compute geometry.** Absolute pixel arithmetic is the one thing a
   model is reliably bad at, and hand-placed boxes were the reason this
   interface was replaced. Write CSS and let the browser measure.
 - **Do not read `deck.json`** to find out what is on a slide. `context` gives
-  you the outline; `inspect --html` gives you the slide itself, in a form you
-  can edit.
+  the outline; `inspect --html` gives the slide in a form you can edit.
 - **Do not write `deck.json`.**
 - **Do not build `insertSlides` / `replaceElement` transactions** for ordinary
-  authoring. Everything they do — insert, delete, reorder, restyle — is a
-  section added, removed, moved or edited in the HTML file.
+  authoring. Insert, delete, reorder and restyle are a section added, removed,
+  moved or edited in the HTML file.
 
-Keep the JSON path for what HTML genuinely cannot say: a deck-wide setting via
-`updateDeck`, or tooling of your own that has no browser to lay a page out in.
+Keep the JSON path for what HTML cannot say: a deck-wide setting via
+`updateDeck`, or tooling of your own with no browser to lay a page out in.
 `style.slideTemplate` from `context` exists for that case.
 
-## The contract
-
-A deck is a folder:
+## The deck folder
 
 ```
 my-talk/
@@ -474,45 +588,97 @@ my-talk/
   assets/      media, referenced by deck-relative path
 ```
 
-- **Save `edit/*.html` → the editor syncs that slide range into the deck**
-  within a few seconds, as one undoable entry named after your file. The file records
-  its original ordered scope, so removing and moving sections is structural
+- **Saving `edit/*.html` syncs that slide range into the deck** within a few
+  seconds, as one undoable entry named after your file. The file records its
+  original ordered scope, so removing and moving sections is structural
   editing, not merely content replacement.
 - The editor lays the page out itself, in the same engine that draws the
-  slides, so the geometry comes from your CSS and the deck's `theme.css` — not
-  from an approximation of them.
-- `theme.css` is yours to edit directly; the running app reloads it.
-- **Never write `deck.json` by hand.** If some tool of yours must change the
-  deck without a browser, go through `slide-agent transaction apply`: it is
-  revision-checked, validated and atomic, and with the app running it lands in
-  the undo history under your own label.
+  slides, so geometry comes from your CSS and the deck's `theme.css`.
+- **`theme.css` is yours to edit directly**; the running app reloads it. Do
+  not edit inside the `/* >>> slide-editor theme (generated) */ … */` block:
+  installing a theme replaces it wholesale. Agent transactions do not touch
+  the theme.
+- **Never write `deck.json` by hand.** If a tool of yours must change the deck
+  without a browser, use `slide-agent transaction apply`: revision-checked,
+  validated and atomic, and with the app running it lands in the undo history
+  under your label.
 - Geometry is absolute pixels on the deck's `canvas` (usually 1920×1080),
   origin top-left, width before height. `rot` is clockwise degrees about the
   element's centre; `z` is paint order.
-- Do not edit inside the `/* >>> slide-editor theme (generated) */ … */`
-  block in `theme.css` — installing a theme replaces it wholesale. Everything
-  outside it is yours. Agent transactions do not touch the theme at all.
 
-## Getting this guide, from a deck folder
+### Getting this guide from a deck folder
 
-You are probably working in a deck folder, not in the editor's source tree.
-Every deck the editor opens gets an `AGENTS.md` of its own — the text of
+Every deck the editor opens gets an `AGENTS.md` of its own: the text of
 `docs/deck-brief.md`, written by `src/main/agentGuide.ts` with the absolute
-path of this checkout's `bin/slide-agent` filled in — so an agent pointed at
-the folder can start without knowing where the editor lives. That brief is the
-deck-facing guide; this document is the repository one, and it is one command
-away from any deck folder:
+path of this checkout's `bin/slide-agent` filled in. That brief is the
+deck-facing guide; this document is the repository one, a command away:
 
 ```bash
 slide-agent docs        # this document
 slide-agent help        # the command list
 ```
 
-If `slide-agent` is not on your PATH, it lives at `bin/slide-agent` in the
-editor's checkout and can be run by its full path from anywhere. There is also
-`npm run agent --silent -- <command>`, but only from inside that checkout, and
-only with an **absolute** deck path — npm runs scripts from its own directory,
-not yours.
+If `slide-agent` is not on your PATH, run `bin/slide-agent` in the editor's
+checkout by its full path. `npm run agent --silent -- <command>` also works,
+but only from inside that checkout and only with an **absolute** deck path
+(npm runs scripts from its own directory).
+
+## Connecting to a hosted deck from another machine
+
+A deck hosted by a collaboration server (Collaborate in the app, or
+`npm run collab`) is worked on through a *mirror*: the server's bridge,
+`deckwerk-connect.mjs`, copies the deck folder to the machine the agent runs
+on and keeps both in sync. The Agent panel in the browser prints the commands
+with the session filled in. Inside the mirror the loop is unchanged, with
+`./deck` in place of `slide-agent`.
+
+**Reach the server through an ssh Unix socket. It is the default the panel
+prints, and the only route to use on a machine other people log in to.** The
+server has no accounts: whoever can open its port can read and edit every deck
+it hosts. A TCP port forwarded to a shared host (`ssh -R 5800:localhost:5800`)
+is open to every user there, and any of them can also listen on that port
+first and hand your `curl … && node …` a script of their own. A socket file is
+its owner's alone.
+
+```bash
+# 1. on the machine that runs the server: open the tunnel
+ssh <host> 'mkdir -p -m 700 ~/.deckwerk && rm -f ~/.deckwerk/tunnel.sock' \
+  && ssh -N -R <remote-home>/.deckwerk/tunnel.sock:localhost:5800 <host>
+
+# 2. on the machine the agent runs on: fetch the bridge and start it
+curl -fsS --unix-socket ~/.deckwerk/tunnel.sock \
+  http://localhost:5800/deckwerk-connect.mjs -o deckwerk-connect.mjs
+DECKWERK_SESSION_URL='http://localhost:5800/?deck=<id>&agent=<participant>' \
+  node deckwerk-connect.mjs --socket ~/.deckwerk/tunnel.sock
+```
+
+- **Spell out the remote socket path in step 1.** ssh does not expand `~` on
+  the far side, and it will not replace a socket a previous tunnel left
+  behind, which is why the first command removes it.
+- **Download the bridge through the socket too** (`curl --unix-socket`). Then
+  the script you run comes from your own server and nowhere else; there is no
+  other integrity check on it.
+- **Give the session URL in `DECKWERK_SESSION_URL`**, not as an argument.
+  Arguments are visible to every user in the process list.
+- **The URL names the session, not the route.** With `--socket` it is always
+  `http://localhost:<the server's port>/…`, whatever address the browser
+  shows.
+- **Keep the socket in `~/.deckwerk/`.** The bridge refuses a socket that
+  another user owns or can open, or that sits under a folder other users can
+  rearrange.
+- **The bridge needs Node 22 or newer.** Where `node` is not on the PATH (a
+  login node), run it by full path, e.g. the one an editor's remote server
+  ships.
+- **The mirror** defaults to `~/.deckwerk/mirrors/<host>/<deck>`, created for
+  its owner only. `--dir` puts it elsewhere; the bridge says so when a folder
+  that already exists is readable by others.
+- **The bridge reports on stderr**: `Deck mirrored at …`, then `Bridge
+  running`. It starts no agent unless `--agent <command>` names one.
+
+Connecting directly (`node deckwerk-connect.mjs '<url the panel prints>'`) is
+for a machine that is yours alone and reaches the server's address itself:
+your own computer, or a tailnet. `slide-agent connect <url> [--socket <path>]`
+runs the same bridge from a checkout.
 
 ## The CLI
 
@@ -520,83 +686,27 @@ not yours.
 slide-agent <command> [options]
 ```
 
-Everything on stdout is JSON except `docs`, `help`, and `inspect --html`.
-Diagnostics go to stderr. Exit codes are `0` ok, `1` error,
-`2` usage, `3` revision conflict.
+Everything on stdout is JSON except `docs`, `help` and `inspect --html`.
+Diagnostics go to stderr. Exit codes: `0` ok, `1` error, `2` usage,
+`3` revision conflict. The deck argument defaults to the current directory.
 
 | Command | What it answers |
 | --- | --- |
 | `docs` | This guide |
 | `capabilities [ids...]` | Every feature (or just the named ones), with a working example, screenshot and markup |
 | `context [deck]` | What is selected, what revision is the deck, is the editor live |
-| `new [deck] [--count <n>] [--layout <id>]` | A blank authoring page on one of the deck's layouts — no ids, no scope, so saving it only adds slides |
+| `new [deck] [--count <n>] [--layout <id>]` | A blank authoring page on one of the deck's layouts: no ids, no scope, so saving it only adds slides |
 | `inspect [deck] [--selected\|--slide id\|number\|--all] [--html\|--dom]` | Editable HTML for the slides it names (saving it can replace and delete them), or computed inspection data |
 | `apply [deck] --html <file>` | Explicitly compile and sync an HTML range |
 | `render [deck] [--selected\|--slide id\|number\|--all] --output <dir> [--annotate] [--built] [--contact-sheet]` | Optional PNGs; `--contact-sheet` adds one tiled overview of everything rendered |
-| `preview [deck] [--port n] [--open]` | Export through the real player and serve on localhost; prints its URL as JSON, then blocks — run it in the background and give the user the URL |
+| `preview [deck] [--port n] [--open]` | Export through the real player and serve on localhost; prints its URL as JSON, then blocks. Run it in the background and give the user the URL |
 | `validate [deck]` | Schema, duplicate ids, timeline references, missing assets |
 | `asset import <deck> <paths...>` | Media copied into `assets/`, deduped, probed, transcoded |
 | `plot [deck] <spec.json> [--size WxH]` | Checks a plot described as JSON and prints its authoring markup; writes nothing. `plot --help` is the field reference |
 | `theme list\|show\|create\|delete\|choose\|apply [deck]` | The theme system: what is on offer, and writing, choosing and adopting one |
 | `transaction apply <deck> <file.json>` | One atomic, named change |
 
-The deck argument defaults to the current directory.
-
-### Repair import gaps
-
-`slide-agent validate` reports `importGaps` separately from structural errors.
-For each gap, export its slide with `inspect --html --slide <id|number>`, replace the
-conspicuous `data-element="unsupported"` placeholder with real HTML, and save.
-The replacement becomes an editable text, media, shape, or HTML object on the
-way back; a clean `importGaps: []` confirms that the repair loop is complete.
-
-### Make or change a theme
-
-A theme is a *preset* — five font roles, a swatch palette, four ground colours
-— and installing one is separate from applying it, exactly as in the panel.
-Presets shipped with the app are read-only; a theme you write is stored on the
-deck, offered in the same gallery, and travels in the deck folder.
-
-```bash
-slide-agent theme list $DECK                      # what is on offer, and what the deck wears
-slide-agent theme show $DECK --id almanac > /tmp/spec.json   # start from one that works
-# edit /tmp/spec.json: new id, name, description, colours, fonts
-slide-agent theme create $DECK --spec /tmp/spec.json
-slide-agent theme apply  $DECK --id lab-night --scope deck
-slide-agent render $DECK --all --output /tmp/shots   # look at it
-```
-
-- **`create` restyles nothing.** Like installing a theme in the panel, it
-  changes what is *available*. `choose` makes it the deck's current theme, so
-  new slides are born wearing it; `apply` restyles slides that already exist.
-- Every `apply` and `choose` installs what it adopts into the deck's defaults
-  and the generated block of `theme.css`; the slides it targets drop their
-  inline copies and follow the stylesheet. `--scope deck` targets every slide.
-  `--scope slides` with `--slide <id|number>` (repeatable) or `--all` targets only
-  those, and pins every other slide at the values it rendered at, so nothing
-  outside the scope changes visually (deck.json does).
-- Narrow what is taken with `--roles title,heading,body,caption,base` and
-  `--properties fonts,weights,scale,text-color,background,object-colors`. Both
-  default to everything.
-- An apply reaches every text box by default: untagged text is tagged with a
-  role by its size first, and a font, size, weight or colour set on a box by
-  hand is replaced by the theme's. Emphasis on words inside a box (a bold or
-  coloured term) is kept, and so is whatever the slide's layout sets for a
-  slot. `--no-detect-roles` leaves untagged text alone; `--keep-overrides`
-  leaves every inline declaration in place.
-- Role detection reads the *inline* font size, so text sized by the stylesheet
-  has nothing to classify by — the command says so rather than tagging
-  everything `role-base` in silence.
-- Append `-dark` or `-light` to any theme id for its counterpart: every colour
-  keeps its hue and flips its lightness, so the theme keeps its voice.
-- Ids are lowercase, digits and dashes, may not shadow a built-in, and may not
-  end in `-dark`/`-light`. `--replace` overwrites a deck theme you are
-  iterating on.
-- A deck-wide apply reports `warnings` when the deck's own CSS styles type or
-  colour with a selector more specific than the theme's (two classes, an id,
-  an attribute): the generated block is written last, so only those outrank it.
-
-### Start with `context`
+### `context`
 
 ```bash
 slide-agent context ~/talks/millivid
@@ -627,30 +737,27 @@ slide-agent context ~/talks/millivid
 ```
 
 The outline is the map: slide ids in order, each with the text that identifies
-it. "Add three slides about MilliVid around the middle" is answered by scanning
-it and picking the `afterSlideId` to insert after — no slide-by-slide reading
-required.
+it. "Add three slides about MilliVid around the middle" is answered by
+scanning it and picking the slide to insert after.
 
 `live` tells you which world you are in:
 
-- **`live: true`** — the editor is open. Its in-memory deck is the real
+- **`live: true`**: the editor is open. Its in-memory deck is the real
   document, `deckRevision` is that deck's hash (which may lead `diskRevision`
   by an autosave), and transactions are applied by the editor itself.
-- **`live: false`** — no editor. `deck.json` is the document. Any selection
+- **`live: false`**: no editor. `deck.json` is the document. Any selection
   shown is a *hint* recovered from the last session's sidecar, filtered to ids
   that still exist; `stale: true` means that sidecar was left behind by an app
   that never shut down cleanly.
 
-The sidecar lives in `~/.deckwerk/runtime/<deck>-<hash>/`, never in the
-deck folder — it is ephemeral state, not part of the document, and it stays out
-of git.
+The sidecar lives in `~/.deckwerk/runtime/<deck>-<hash>/`, never in the deck
+folder: it is ephemeral state, not part of the document, and stays out of git.
 
-### Computed scenes, for inspection rather than authoring
+### `inspect` without `--html`: computed scenes
 
-Bare `inspect` (without `--html`) returns a computed scene per slide: what the
-renderer actually produced, not what the JSON says. It is for *answering
-questions* — does this text overflow, what size did auto-fit settle on — not
-for authoring, which is the HTML file's job.
+Bare `inspect` returns a computed scene per slide: what the renderer produced,
+not what the JSON says. Use it to *answer questions* (does this text overflow,
+what size did auto-fit settle on), not to author.
 
 ```bash
 slide-agent inspect ~/talks/millivid --selected
@@ -658,25 +765,25 @@ slide-agent inspect ~/talks/millivid --selected
 
 Each element carries:
 
-- `authored` — the geometry in `deck.json` (`x, y, w, h, rot, z, opacity`).
-- `rendered` — the measured box, relative to the slide's top-left. `null` when
-  no editor was running to measure it.
-- `computedStyle` — resolved typography and colour, merged across the element
+- `authored`: the geometry in `deck.json` (`x, y, w, h, rot, z, opacity`).
+- `rendered`: the measured box, relative to the slide's top-left.
+- `computedStyle`: resolved typography and colour, merged across the element
   wrapper, its text body and its fitted content.
-- `text` — `html`, `plain`, the size auto-fit settled on (`fittedFontSize`),
-  and `overflowX` / `overflowY`. The overflow flags are `null` offline: they
-  are measurements, and without an editor none was taken.
-- `media` — `src`, `fit`, `sourceBox` (the crop), `effects`, border, duration.
-- `shape` — kind, stroke, fill, arrowheads, curve `control` point, `path`.
-- `morphId` and `lineageId` — explicit pairing and duplication ancestry.
-- `selected` — whether the user has it selected right now.
+- `text`: `html`, `plain`, the size auto-fit settled on (`fittedFontSize`),
+  and `overflowX` / `overflowY`.
+- `media`: `src`, `fit`, `sourceBox` (the crop), `effects`, border, duration.
+- `shape`: kind, stroke, fill, arrowheads, curve `control` point, `path`.
+- `morphId` and `lineageId`: explicit pairing and duplication ancestry.
+- `selected`: whether the user has it selected right now.
 
-Offline, `rendered` is `null` and `computedStyle` is empty: authored inspection
-never guesses at measurements it cannot take.
+Offline, measurements are never guessed: `rendered` is `null`,
+`computedStyle` is empty, and the overflow flags are `null`.
 
-Reach for `--dom` only to debug layout — it returns the live rendered HTML with
+`--dom` is for debugging layout only. It returns the live rendered HTML with
 every computed style inlined and the selection marked
-`data-agent-selected="true"`. It needs the editor running.
+`data-agent-selected="true"`, and needs the editor running.
+
+### `render`
 
 Screenshots are optional verification, not the primary view:
 
@@ -686,17 +793,71 @@ slide-agent render ~/talks/millivid --selected \
 ```
 
 `--annotate` outlines every object and labels it with its element id, marking
-the selection in red. `--built` fires every build so the finished slide is
+the selection in red. `--built` fires every build, so the finished slide is
 captured rather than its opening state. Renders go through the same player the
 projector runs, and need `npm run build:export` once.
 
-### Change the deck with a transaction — the fallback path
+### Themes
 
-**Reach for this only when HTML cannot express what you need**: a deck-wide
-setting, or tooling with no browser. Authoring slides this way means computing
-geometry by hand, which is exactly what the HTML loop exists to avoid. Note
-that saving an `edit/*.html` file becomes one of these transactions anyway —
-you are not gaining atomicity by writing it yourself, only losing the browser.
+A theme is a *preset*: five font roles, a swatch palette, four ground colours.
+Installing one is separate from applying it, as in the panel. Presets shipped
+with the app are read-only; a theme you write is stored on the deck, offered
+in the same gallery, and travels in the deck folder.
+
+```bash
+slide-agent theme list $DECK                      # what is on offer, and what the deck wears
+slide-agent theme show $DECK --id almanac > /tmp/spec.json   # start from one that works
+# edit /tmp/spec.json: new id, name, description, colours, fonts
+slide-agent theme create $DECK --spec /tmp/spec.json
+slide-agent theme apply  $DECK --id lab-night --scope deck
+slide-agent render $DECK --all --output /tmp/shots   # look at it
+```
+
+- **`create` restyles nothing**; it changes what is *available*. `choose`
+  makes it the deck's current theme, so new slides are born wearing it.
+  `apply` restyles slides that already exist.
+- Every `apply` and `choose` installs what it adopts into the deck's defaults
+  and the generated block of `theme.css`; the slides it targets drop their
+  inline copies and follow the stylesheet.
+- **Scope**: `--scope deck` targets every slide. `--scope slides` with
+  `--slide <id|number>` (repeatable) or `--all` targets only those, and pins
+  every other slide at the values it rendered at, so nothing outside the scope
+  changes visually (`deck.json` does).
+- **Narrow what is taken** with `--roles title,heading,body,caption,base` and
+  `--properties fonts,weights,scale,text-color,background,object-colors`. Both
+  default to everything.
+- **An apply reaches every text box by default.** Untagged text is tagged with
+  a role by its size first, and a font, size, weight or colour set on a box by
+  hand is replaced by the theme's. Emphasis on words inside a box (a bold or
+  coloured term) is kept, and so is whatever the slide's layout sets for a
+  slot. `--no-detect-roles` leaves untagged text alone; `--keep-overrides`
+  leaves every inline declaration in place.
+- Role detection reads the *inline* font size, so text sized by the stylesheet
+  has nothing to classify by. The command says so rather than tagging
+  everything `role-base` in silence.
+- Append `-dark` or `-light` to any theme id for its counterpart: every colour
+  keeps its hue and flips its lightness.
+- **Ids** are lowercase, digits and dashes, may not shadow a built-in, and may
+  not end in `-dark`/`-light`. `--replace` overwrites a deck theme you are
+  iterating on.
+- A deck-wide apply reports `warnings` when the deck's own CSS styles type or
+  colour with a selector more specific than the theme's (two classes, an id,
+  an attribute). The generated block is written last, so only those outrank
+  it.
+
+### Repair import gaps
+
+`slide-agent validate` reports `importGaps` separately from structural errors.
+For each gap, export its slide with `inspect --html --slide <id|number>`,
+replace the conspicuous `data-element="unsupported"` placeholder with real
+HTML, and save. The replacement becomes an editable text, media, shape or HTML
+object on the way back. `importGaps: []` confirms the repair is complete.
+
+### Transactions: the fallback path
+
+**Use this only when HTML cannot express what you need**: a deck-wide setting,
+or tooling with no browser. Saving an `edit/*.html` file becomes a transaction
+anyway, so writing one yourself gains no atomicity and loses the browser.
 
 A transaction is all-or-nothing, named, and refuses to run if the deck moved
 after you read it:
@@ -732,96 +893,21 @@ Operations, applied in array order:
 | `deleteElements` | Remove elements and any timeline entries referencing them |
 | `updateDeck` | `title`, `morphEasing` |
 
-Rules worth internalising:
-
 - **Later operations see earlier ones.** A `replaceSlide` after a
-  `replaceElement` on the same slide will overwrite it. Order accordingly.
+  `replaceElement` on the same slide overwrites it. Order accordingly.
 - **Ids are the addressing scheme.** Unknown ids, duplicate ids, an id changed
   by a replacement, a timeline pointing at a removed element, or an asset that
-  is not on disk all abort the whole transaction with the deck untouched.
+  is not on disk abort the whole transaction with the deck untouched.
 - **A stale `expectedRevision` is a conflict, not an overwrite.** Exit code
-  `3`, with the current revision in the response: re-read `context` and rebuild
-  the transaction against it.
+  `3`, with the current revision in the response: re-read `context` and
+  rebuild the transaction against it.
 - With the editor **running**, the transaction is applied to the live document
   and appears as a single undo entry labelled with your `label`; the user's
-  slide and object selection survive it. With the editor **closed**, the same
-  transaction is applied to `deck.json` under an advisory lock, so two agents
-  cannot interleave a read-modify-write.
+  slide and object selection survive it. With the editor **closed**, it is
+  applied to `deck.json` under an advisory lock, so two agents cannot
+  interleave a read-modify-write.
 
-### Media and citations
-
-Bring media in through `asset import` rather than copying files yourself — it
-dedupes by content hash, probes dimensions and duration, keeps vectors and PDFs
-as vectors, and transcodes video Chromium cannot decode (which is otherwise a
-silent black box on the projector):
-
-```bash
-slide-agent asset import ~/talks/millivid ~/Downloads/teaser.mov
-```
-
-It returns deck-relative `src` paths ready to drop into an element. One
-unsupported file does not lose the rest of a batch — check `failures`.
-
-Research, figure extraction and citation lookup are yours, not the editor's. A
-reference is an ordinary text element ("SIREN, Sitzmann et al."); there is no
-bibliography system to learn.
-
-### A whole task, end to end
-
-```bash
-DECK=~/talks/millivid
-slide-agent context $DECK                      # revision + selection
-slide-agent inspect $DECK --selected           # what is on those slides
-slide-agent asset import $DECK ~/Downloads/fig.png
-# …build the transaction against the revision you just read…
-slide-agent transaction apply $DECK /tmp/txn.json
-slide-agent validate $DECK
-slide-agent inspect $DECK --slide results      # confirm the result
-```
-
-## Invariants worth knowing
-
-- Element `id`s must be unique per deck; timeline entries reference them.
-- Videos: `start`/`end` are the non-destructive trim (seconds; `end: null` =
-  end of file); `sourceBox` is the CSS crop (the element box is the window,
-  `sourceBox` places the full frame inside it). Both are honoured by the player
-  including looping start→end.
-- Only H.264/VP8/VP9/AV1 video plays. Anything else must be transcoded before
-  being referenced (`asset import` does this automatically).
-- Text styling belongs in `theme.css` via `role-title` / `role-heading` /
-  `role-body` / `role-caption` classes; inline `style` on an element overrides
-  the stylesheet and is best reserved for deliberate one-offs. A role's default
-  size lives in `themeStyle` in `deck.json` and is written into the generated
-  block of `theme.css` (in the app under Design › Edit…; from the CLI through
-  `theme create` and `theme apply`). Editing a theme in the app restyles every
-  slide when Done is pressed. A layout master may set its own font, weight or
-  size on a placeholder, and that outranks the theme on every slide of the
-  layout; a declaration a layout stops making is taken back off its slides.
-- A deck may carry its own theme presets in `deck.json` (`customThemes`), which
-  resolve everywhere a built-in preset id does. Write them with
-  `slide-agent theme create`, never by hand.
-- Plots have one description, `PlotSpecSchema` in `src/shared/deck.ts`, and
-  every surface reads it through `completePlotSpec` (`src/shared/plot.ts`):
-  `data-plot`, `slide-agent plot`, a mirror's `./deck plot` and the plot
-  dialog. Authored descriptions are strict (an unknown key is an error);
-  decks on disk are read leniently so an older build opens a newer deck.
-  Adding a field means: the schema, a line in `src/shared/plotReference.ts`
-  (the brief, `plot --help` and the capability are generated from it, and
-  `test/plotReference.test.ts` fails until the line exists), the drawing in
-  `src/shared/plotSvg.ts`, and a case in `test/plotKinds.test.ts`. Axis
-  arithmetic lives in `src/shared/plotScale.ts`; `plotProblems` is where
-  "valid but will not draw" is said, once, for every surface.
-- The morph transition is named **Morph** (it shipped as "Magic Move" until
-  2026-09). Its fields are `morphId`, `morphFromPrevious`, `morphDuration` and
-  `morphEasing`, and its HTML attributes are `data-morph`,
-  `data-morph-from-previous` and `data-morph-duration`. The retired spellings
-  still load: `src/shared/fieldAliases.ts` maps them on the way in, for decks,
-  authored HTML and agent requests alike. Renaming a field means adding a row
-  there, never teaching a reader two names; renaming what the user reads means
-  editing `MORPH_NAME` in `src/shared/featureNames.ts`, which every label,
-  tooltip and undo entry interpolates.
-
-## Seeing a deck without the app at all
+### Seeing a deck without the app
 
 ```bash
 npm run export -- path/to/my-talk /tmp/talk-web                      # balanced quality
@@ -831,73 +917,32 @@ npm run export -- path/to/my-talk /tmp/talk-web --quality compact    # smallest 
 
 `index.html#N` selects slide N (1-based). The export runs the identical player
 the app uses, so what it shows is what the projector shows. Only media the
-shown slides reference is copied, skipped slides are dropped, and below
-`original` quality video is cut to the range the slides actually play (the
-elements' in/out points are shifted to match) and re-encoded as VP9 WebM,
-stills as WebP, both sized to how large the slide shows them. `thumbnail.jpg` is the first slide
-(pass `--no-thumbnail` to skip the Electron capture) and `export.json` records
-the title, slide count and quality, for pages that list decks.
+shown slides reference is copied, and skipped slides are dropped. Below
+`original` quality, video is cut to the range the slides play (the elements'
+in/out points are shifted to match) and re-encoded as VP9 WebM, stills as
+WebP, both sized to how large the slide shows them. `thumbnail.jpg` is the
+first slide (`--no-thumbnail` skips the Electron capture), and `export.json`
+records the title, slide count and quality, for pages that list decks.
 
-## Reporting bugs
+## Deck invariants
 
-If a bug in the editor, presenter, CLI, importers or exporters comes up —
-because the user describes one or because you hit one while working — offer
-to write it up. The `bug-report` skill in `.claude/skills/bug-report/SKILL.md`
-is the procedure: pin the bug down, collect the environment, search
-`vsitzmann/deckwerk` for duplicates, show the user the exact title and body,
-and file with `gh` only after an explicit yes. Agents in other harnesses can
-read that file directly.
-
-## Reliability rules (from the 2026-09 review — keep the bug classes extinct)
-
-The Sep 2026 reliability review confirmed 23 editing/selection/undo/collab
-bugs, traced them to a handful of architectural seams, fixed them, and left
-guards. These rules keep the seams closed:
-
-- **Comments are not invariants.** A rule another call site can silently
-  violate (coalesce-key ordering, mode exclusivity, teardown symmetry) must be
-  owned by a type/single function or asserted by a checker
-  (`renderInvariants.ts`, `selectionInvariants.ts`) — never enforced only by a
-  comment. If you find yourself writing "must not / must always" in a comment,
-  add the assertion.
-- **New interaction ⟹ new fuzz op.** A change that adds a gesture, panel
-  control, or editing mode adds an operation to the cross-context fuzz
-  alphabet (`test/crossContextFuzzBrowser.test.ts`) or the relevant fuzz walk
-  in the same PR. Single-textbox fixtures hid cross-box selection bugs for
-  months.
-- **Bug fixes land red-to-green.** No fix merges without the failing
-  real-input test that proves it (see the `*Bugs.test.ts` suites for the
-  conventions: real CDP key/pointer input, soundness controls, `// BUG:`
-  markers while red).
-- **Text-edit session rules** (all guarded by tests — breaking one turns a
-  suite red, but know why): commit targets resolve by element id deck-wide,
-  never through `slideIndex` at fire time; a formatting/list/table commit
-  *claims* the coalesce key (`advanceClaimedTextEditKey`); seals never run
-  mid-IME-composition; `authoredTextHtml` must strip every piece of
-  editor-only chrome the session stamps on the DOM; everything
-  `beginTextEdit` sets on a node, `commitTextEdit` removes.
-- **Collab editing rules:** the element being edited adopts remote html when
-  nothing local is unsent (`adoptRemoteEditedHtml`); commits never re-assert
-  a stale DOM over a store that moved past the session's sync point; remote
-  decks landing mid-transaction are rebased, not applied
-  (`applyRemote`/`txnBase`); a rebuild that ends an edit session re-enters it
-  with the caret restored (`processEditReentry`).
-- **Measurement is not an edit.** Renderer observations (auto-height fits)
-  commit with `{ measurement: true }`: no undo slot, no dirty flag, no
-  history churn, no broadcast.
-- **Harness recoveries are findings.** Test helpers that repair lost
-  selections/sessions must record it (`recordRecovery`) — a silent retry hides
-  exactly the bug class these suites exist to catch.
-
-**OS-event input smoke tier** (`npm run test:osinput`,
-`test/osInputSmokeBrowser.test.ts` + `test/support/osInput.ts`): every other
-browser tier injects input via CDP, which exercises Chromium's pipeline but
-nothing above it. This macOS-only, opt-in tier (`RUN_OS_INPUT_SMOKE=1`; never
-runs in CI) launches the real desktop app in a visible frontmost window and
-sends genuine OS keystrokes/clicks through System Events, covering native
-menu/accelerator routing (real Cmd+B/Cmd+Z) and real inter-application focus
-loss — the app-switch blur exemption only OS focus changes can reach. It
-requires Accessibility permission for the terminal app (System Settings >
-Privacy & Security > Accessibility); once opted in, a missing permission is a
-loud actionable failure, never a silent skip. Expect it to steal keyboard and
-focus while it runs.
+- Element `id`s are unique per deck; timeline entries reference them.
+- **Videos**: `start`/`end` are the non-destructive trim (seconds; `end: null`
+  = end of file). `sourceBox` is the CSS crop: the element box is the window,
+  and `sourceBox` places the full frame inside it. The player honours both,
+  including looping start→end.
+- **Only H.264, VP8, VP9 and AV1 video plays.** Anything else must be
+  transcoded before being referenced (`asset import` does this).
+- **Text styling belongs in `theme.css`** via the `role-title`,
+  `role-heading`, `role-body` and `role-caption` classes. Inline `style` on an
+  element overrides the stylesheet; reserve it for deliberate one-offs.
+- A role's default size lives in `themeStyle` in `deck.json` and is written
+  into the generated block of `theme.css` (in the app under Design › Edit…;
+  from the CLI through `theme create` and `theme apply`). Editing a theme in
+  the app restyles every slide when Done is pressed.
+- A layout master may set its own font, weight or size on a placeholder, which
+  outranks the theme on every slide of the layout. A declaration a layout
+  stops making is taken back off its slides.
+- A deck may carry its own theme presets in `deck.json` (`customThemes`),
+  which resolve everywhere a built-in preset id does. Write them with
+  `slide-agent theme create`, never by hand.

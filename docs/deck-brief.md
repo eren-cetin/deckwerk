@@ -48,6 +48,12 @@ Create `drafts/slide.html` — not in `edit/`, which the editor watches:
 Beside the slots, use any HTML and CSS: flex/grid, `<img>`, `object-fit`,
 `border-radius`, gradients, SVG. Put images in `assets/` (or run
 `slide-agent asset import . <file>`) and refer to them as `assets/<name>`.
+Figures you generate yourself (diagrams, schematics, charts from a script)
+are SVG files, never PNG: they stay sharp and the user can copy them out and
+edit them. Group the parts of a figure in `<g>` elements with a descriptive
+`id` (a panel, a legend, a box with its label), so a drawing app shows them
+as named layers. Raster files are only for photographs, screenshots and figures
+taken from elsewhere.
 Iterate in a browser, e.g. `chromium --headless --screenshot=/tmp/s.png
 --window-size=1920,1080 drafts/slide.html`. Nothing here involves DeckWerk.
 
