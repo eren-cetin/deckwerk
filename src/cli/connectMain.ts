@@ -22,17 +22,25 @@ in sync both ways. Point your existing filesystem agent at that folder, or use
 The URL may come from DECKWERK_SESSION_URL instead of the command line, which
 keeps its participant id out of the process list other users can read.
 
-On a shared machine (a cluster login node), reach the server through a Unix
-socket rather than a forwarded TCP port, which every user there could open:
+Reach the server through a Unix socket whenever the bridge runs on a machine
+other people use (a cluster login node). A forwarded TCP port is open to every
+user there, and the server has no accounts to tell them from you:
 
   # on the machine that runs the server
-  ssh -N -R /home/you/.deckwerk/tunnel.sock:localhost:5800 <shared host>
-  # on the shared host
-  node deckwerk-connect.mjs --socket ~/.deckwerk/tunnel.sock '<session url>'
+  ssh <host> 'mkdir -p -m 700 ~/.deckwerk && rm -f ~/.deckwerk/tunnel.sock' \\
+    && ssh -N -R /home/you/.deckwerk/tunnel.sock:localhost:5800 <host>
+  # on the shared host: fetch this script through the socket as well
+  curl -fsS --unix-socket ~/.deckwerk/tunnel.sock \\
+    http://localhost:5800/deckwerk-connect.mjs -o deckwerk-connect.mjs
+  DECKWERK_SESSION_URL='<session url>' node deckwerk-connect.mjs --socket ~/.deckwerk/tunnel.sock
 
-ssh creates the socket readable by you alone; the bridge refuses one that is
-not. Remove a stale socket before starting the tunnel again: ssh will not
-replace it.
+With --socket the session URL is http://localhost:<the server's port>/…. ssh
+creates the socket readable by you alone; the bridge refuses one that is not,
+or that sits under a folder other users can rearrange. ssh will not replace a
+stale socket, hence the rm.
+
+The mirror defaults to ~/.deckwerk/mirrors, private to you. Progress goes to
+stderr: "Deck mirrored at …", then "Bridge running".
 `;
 
 const args = process.argv.slice(2);

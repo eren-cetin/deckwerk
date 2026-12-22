@@ -323,9 +323,46 @@ socket. `checkSocket` refuses a socket another user owns or can open, or one in
 a folder others can write. The URL may also come from `DECKWERK_SESSION_URL`,
 which keeps the participant id out of `ps`.
 
+The panel prints the socket route first (`src/shared/agentConnectCommand.ts`):
+the tunnel command for the server's machine, then a command that downloads the
+bridge with `curl --unix-socket` and starts it with `--socket` and the session
+URL in the environment. `/api/config` reports `localPort` for it, since behind
+a proxy the page's own origin is not where the tunnel's near end listens. The
+direct command is one click away, for a machine that is the person's alone.
+Under the tunnel command the panel shows it once more as an `Example:` with
+the placeholders filled in: illustrative values by default, or the real
+destination when the server was started with
+`--tunnel-host <ssh host> --tunnel-home <absolute home folder there>`
+(`tunnelDestination`, reported as `tunnel` by `/api/config`). The two are
+display only, and are refused unless they can be pasted into a shell unquoted.
+
 `--no-local-agents` disables agent connections. With `--access` the bridge
 must be admitted under the same tailnet login as the browser that announced
 the participant id.
+
+#### What the bridge trusts, and what protects a session
+
+- **Reaching the port is the whole of access** unless `--access` is on. The
+  participant id is not a credential: it pairs a bridge with one browser's
+  selection and activity log, and any well-formed id is accepted. Do not
+  treat keeping it secret as protection; keep the port unreachable instead
+  (`--host 127.0.0.1`, a tailnet, or the socket tunnel).
+- **A forwarded TCP port on a shared host is public to that host.** Every
+  user there can read and edit the decks, and can bind the port while the
+  tunnel is down and answer the `curl … && node …` line with their own
+  script. Hence the socket default, and `checkSocket`: the socket must belong
+  to the user, be closed to everyone else, and sit under folders nobody else
+  can rearrange (a sticky folder such as `/tmp` may be above it, never
+  directly around it).
+- **The bridge does not take the server's word for paths.** Files the server
+  lists, and the deck's theme path, are written only inside the mirror, never
+  to dotfiles, `edit/` or the `./deck` command (`mirrorRelativePath`).
+- **The mirror is private.** Folders the bridge creates are mode 0700 and the
+  marker, which names the participant, is 0600; an existing folder others can
+  read is reported rather than silently changed.
+- **The bridge script has no signature.** It is as trustworthy as the channel
+  it was downloaded over: the socket, a tailnet's TLS, or loopback on a
+  machine that is yours alone. Plain http across a network is none of these.
 
 ## In the client
 

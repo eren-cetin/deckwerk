@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { connect as netConnect, createServer as createNetServer, type Server as NetServer } from 'node:net';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,9 @@ import {
 } from '../src/shared/collab.js';
 import { startCollabServer, type RunningCollabServer } from '../src/server/collabServer.js';
 import { LocalAgentRegistry } from '../src/server/localAgents.js';
-import { checkSocket, connectAgentBridge, parseSessionUrl, type AgentBridge } from '../src/cli/agentConnect.js';
+import {
+  checkSocket, connectAgentBridge, mirrorRelativePath, parseSessionUrl, type AgentBridge,
+} from '../src/cli/agentConnect.js';
 import { EXIT_OK, runAgentCli } from '../src/cli/agentCli.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -206,8 +208,27 @@ describe('slide-agent connect', { timeout: 120_000 }, () => {
     expect(() => parseSessionUrl('ftp://x/?deck=a&agent=participant-abc12345')).toThrow(/http/);
   });
 
+  it('writes only where the mirror is, whatever path a server names', () => {
+    for (const fine of ['assets/pic.png', 'assets/web/page.html', 'fonts/Inter.woff2', 'theme.css']) {
+      expect(mirrorRelativePath(fine), fine).toBe(true);
+    }
+
+    for (const hostile of [
+      '../outside.txt', 'assets/../../outside.txt', '/etc/passwd', 'assets//pic.png', 'assets\\..\\x',
+      '.ssh/authorized_keys', 'assets/.hidden', 'C:/Windows/x', '', 'assets/pic.png\0',
+      // The bridge's own command and drafts are not the server's to write.
+      'deck', 'edit/work.html',
+    ]) {
+      expect(mirrorRelativePath(hostile), JSON.stringify(hostile)).toBe(false);
+    }
+
+    expect(mirrorRelativePath(undefined)).toBe(false);
+  });
+
   it('advertises local agents to the browser without a server-owned agent', async () => {
-    const config = await (await fetch(`${base()}/api/config`)).json() as { agentPanel: unknown };
+    const config = await (await fetch(`${base()}/api/config`)).json() as { agentPanel: unknown; localPort: number };
+    // The near end of the ssh tunnel the panel's command opens.
+    expect(config.localPort).toBe(server.port);
     expect(config.agentPanel).toEqual({
       enabled: true, name: 'Your agent', canManageAccount: true, mode: 'local',
     });
@@ -227,6 +248,8 @@ describe('slide-agent connect', { timeout: 120_000 }, () => {
     // The mirror is a deck root: the deck, its theme, its media, its brief.
     expect(parseDeck(JSON.parse(await readFile(join(mirrorDir, 'deck.json'), 'utf8'))).title).toBe('Mirror me');
     expect(await readFile(join(mirrorDir, 'theme.css'), 'utf8')).toBe('/* test theme */\n');
+    // The marker names the participant: nobody else on the machine reads it.
+    expect((await stat(join(mirrorDir, '.deckwerk-mirror.json'))).mode & 0o777).toBe(0o600);
     expect(await readFile(join(mirrorDir, 'assets', 'pic.png'))).toEqual(PNG);
     expect(await readFile(join(mirrorDir, 'notes.md'), 'utf8')).toContain('Say hi');
     const guide = await readFile(join(mirrorDir, 'AGENTS.md'), 'utf8');
@@ -710,6 +733,21 @@ describe('slide-agent connect', { timeout: 120_000 }, () => {
       await expect(checkSocket(socketPath)).resolves.toBeUndefined();
       await chmod(tunnelDir, 0o777);
       await expect(checkSocket(socketPath)).rejects.toThrow(/could replace the socket/);
+      await chmod(tunnelDir, 0o700);
+
+      // A private folder inside one anybody can rearrange is no safer.
+      await tunnel!.close();
+      tunnel = null;
+      const inner = join(tunnelDir, 'inner');
+      await mkdir(inner, { mode: 0o700 });
+      socketPath = join(inner, 'tunnel.sock');
+      await openTunnel();
+      await expect(checkSocket(socketPath)).resolves.toBeUndefined();
+      await chmod(tunnelDir, 0o777);
+      await expect(checkSocket(socketPath)).rejects.toThrow(/a folder above the socket/);
+      // Sticky, as /tmp is: nobody can move what is not theirs.
+      await chmod(tunnelDir, 0o1777);
+      await expect(checkSocket(socketPath)).resolves.toBeUndefined();
       await chmod(tunnelDir, 0o700);
 
       const url = `http://localhost:9/?deck=${DECK_ID}&agent=${PARTICIPANT}`;

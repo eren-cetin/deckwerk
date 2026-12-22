@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, watch, type FSWatcher } from 'node:fs';
-import { appendFile, chmod, lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile, chmod, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile,
+} from 'node:fs/promises';
 import { connect as netConnect } from 'node:net';
 import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -276,7 +278,14 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
   /* --- the mirror ---------------------------------------------------------- */
 
   async function prepareFolder(): Promise<void> {
-    await mkdir(dir, { recursive: true });
+    // A mirror is a copy of the deck on what may be a shared machine: the
+    // folders made for it are the owner's alone. One that already exists
+    // keeps the mode its owner gave it, and is named if others can read it.
+    const created = await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (!created && process.platform !== 'win32' && ((await stat(dir)).mode & 0o077) !== 0) {
+      options.io.err(`note: other users on this machine can read ${dir}. Run chmod 700 on it to keep the deck private.`);
+    }
+
     const marker = join(dir, MIRROR_MARKER_FILE);
     if (existsSync(join(dir, DECK_FILE)) && !existsSync(marker)) {
       throw new Error(`${dir} already holds a deck that is not a mirror of a session. `
@@ -333,6 +342,8 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
       ...(socketPath ? { socketPath } : {}),
       connectedAt: new Date().toISOString(),
     });
+    // It names the participant this bridge speaks for.
+    await chmod(join(dir, MIRROR_MARKER_FILE), 0o600);
   }
 
   /** Point the API and the socket's reconnects at the deck's new id. */
@@ -354,6 +365,11 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
     const { files } = await response.json() as { files: Array<{ path: string; size: number; sha256: string }> };
     let fetched = 0;
     for (const file of files) {
+      if (!mirrorRelativePath(file.path)) {
+        log(`ignored a file the server listed outside the mirror: ${JSON.stringify(file.path)}`);
+        continue;
+      }
+
       const local = join(dir, file.path);
       if (existsSync(local) && (await sha256File(local)) === file.sha256) {
         rememberAsset(file.path);
@@ -368,6 +384,7 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
   async function downloadFile(relative: string): Promise<void> {
     const response = await fetchImpl(apiUrl('/api/agent-mirror/file', { path: relative }), { headers: BRIDGE_HEADERS });
     if (!response.ok || !response.body) throw new Error(`could not download ${relative} (${response.status})`);
+    if (!mirrorRelativePath(relative)) throw new Error(`refusing to write outside the mirror: ${relative}`);
     const local = join(dir, relative);
     await mkdir(dirname(local), { recursive: true });
     const temporary = `${local}.${randomUUID()}.tmp`;
@@ -892,7 +909,9 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
       case 'welcome': {
         shadow = msg.deck;
         seq = msg.seq;
-        themeFile = msg.deck.theme;
+        // The name comes from the server: it may only ever be a file in the mirror.
+        if (mirrorRelativePath(msg.deck.theme) && msg.deck.theme.endsWith('.css')) themeFile = msg.deck.theme;
+        else log(`ignored the deck's theme path ${JSON.stringify(msg.deck.theme)}; using ${themeFile}`);
         owner = msg.peers.find((peer) => peer.participant === target.participantId && !peer.agent) ?? owner;
         await writeTheme(msg.themeCss);
         await persistDeck();
@@ -1044,11 +1063,40 @@ export async function checkSocket(socketPath: string): Promise<void> {
     throw new Error(`${socketPath} can be opened by other users (mode ${(info.mode & 0o777).toString(8)}). `
       + `Run chmod 600 ${socketPath}, or let ssh create it with its default mode.`);
   }
-  const parent = await stat(dirname(socketPath));
+  // Resolved, so a symlinked folder is judged by where the socket really is.
+  const folder = await realpath(dirname(socketPath));
+  const parent = await stat(folder);
   if ((uid !== undefined && parent.uid !== uid && parent.uid !== 0) || (parent.mode & 0o022) !== 0) {
     throw new Error(`${dirname(socketPath)} can be written by other users, who could replace the socket. `
       + 'Put the socket in a folder only you can write, e.g. ~/.deckwerk/.');
   }
+
+  // Whoever can rename a folder above the socket can swap in a tree of their
+  // own. A sticky folder (/tmp) lets nobody move what is not theirs.
+  for (let above = dirname(folder); ; above = dirname(above)) {
+    const info = await stat(above);
+    const foreign = uid !== undefined && info.uid !== uid && info.uid !== 0;
+    if (foreign || ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0)) {
+      throw new Error(`${above}, a folder above the socket, can be changed by other users, who could replace the socket. `
+        + 'Put the socket in a folder only you can write, e.g. ~/.deckwerk/.');
+    }
+
+    if (dirname(above) === above) break;
+  }
+}
+
+/**
+ * Whether a path the server named may be written inside the mirror: relative,
+ * free of `.` and `..` steps and of dotfiles, and not one of the names the
+ * bridge itself owns there. The server lists only such paths; this is the
+ * bridge not taking its word for it, since a file written elsewhere is a
+ * file written anywhere the user can write.
+ */
+export function mirrorRelativePath(relative: unknown): relative is string {
+  if (typeof relative !== 'string' || relative === '' || relative.includes('\\') || relative.includes('\0')) return false;
+  const segments = relative.split('/');
+  if (segments.some((segment) => segment === '' || segment.startsWith('.'))) return false;
+  return segments[0] !== HELPER_FILE && segments[0] !== EDIT_DIR && !/^[a-zA-Z]:/.test(segments[0]);
 }
 
 /* --- the command --------------------------------------------------------- */
