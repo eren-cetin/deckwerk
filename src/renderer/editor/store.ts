@@ -28,6 +28,9 @@ import { classifyMediaName } from '@shared/media.js';
 import type {
   DeckHistoryDocument,
 } from '@shared/deckHistory.js';
+import { CLIPBOARD_SVG_NAME, clipboardSvgDocument } from '@shared/clipboardImages.js';
+import { SVG_MIME } from '@shared/copyImage.js';
+import { svgIntrinsicSize } from '@shared/svgSize.js';
 
 /**
  * Editor state: the deck, the selection, and an undo history.
@@ -1120,6 +1123,7 @@ async function readSystemClipboard(): Promise<ClipboardReadResult | ClipboardWri
       let html = '';
       let text = '';
       let image: Blob | null = null;
+      let svgData = '';
       for (const item of await navigator.clipboard.read()) {
         if (!html && item.types.includes('text/html')) {
           html = await (await item.getType('text/html')).text();
@@ -1130,8 +1134,22 @@ async function readSystemClipboard(): Promise<ClipboardReadResult | ClipboardWri
         if (!image && item.types.includes('image/png')) {
           image = await item.getType('image/png');
         }
+
+        if (!svgData && item.types.includes(SVG_MIME)) {
+          svgData = await (await item.getType(SVG_MIME)).text();
+        }
       }
       if (isInAppClipboardToken(text)) return fallbackClipboard;
+
+      // A drawing app's copy carries the vectors beside a bitmap of them;
+      // take the vectors, as the paste event in shellWiring does.
+      const svg = clipboardSvgDocument(svgData, text);
+      if (svg && window.api.importAssetFiles) {
+        const file = new File([svg], CLIPBOARD_SVG_NAME, { type: SVG_MIME });
+        const [asset] = await window.api.importAssetFiles([file]);
+        if (asset) return { kind: 'external-image', asset: await withSvgSize(asset, file) };
+      }
+
       if (/<table\b/i.test(html) || text.includes('\t')) {
         return { kind: 'external-html', html, text };
       }
@@ -1369,7 +1387,22 @@ export async function pasteImageFilesFromClipboard(
     // survive the hand-off; the bytes are re-wrapped only to rename them.
     new File([image], name, { type: image.type }),
   ]);
-  return asset ? insertClipboardImage(store, asset, true) : null;
+  return asset ? insertClipboardImage(store, await withSvgSize(asset, image), true) : null;
+}
+
+/**
+ * Give an imported SVG the size its own file states when the importer
+ * reported none. A server that measures with ffprobe alone answers 0 × 0 for
+ * an SVG, and the picture would be placed in a default box of the wrong shape.
+ */
+async function withSvgSize<T extends { src: string; width?: number | null; height?: number | null }>(
+  asset: T,
+  file: Blob,
+): Promise<T> {
+  if (!/\.svg$/i.test(asset.src) || ((asset.width ?? 0) > 0 && (asset.height ?? 0) > 0)) return asset;
+
+  const stated = svgIntrinsicSize(await file.text());
+  return stated ? { ...asset, ...stated } : asset;
 }
 
 /**
@@ -1401,8 +1434,10 @@ function insertClipboardImage(
   store.commit((deck) => {
     const slide = deck.slides[store.get().slideIndex];
     if (!slide) return;
-    const naturalW = asset.width ?? 1600;
-    const naturalH = asset.height ?? 900;
+    // `||`, not `??`: a probe that reports 0 would place a picture with no
+    // area, which can be neither seen nor clicked.
+    const naturalW = asset.width || 1600;
+    const naturalH = asset.height || 900;
     const scale = Math.min(
       1,
       (deck.canvas.w * 0.8) / naturalW,

@@ -70,6 +70,32 @@ export function bestClipboardImageMime(available: readonly string[]): string | n
   return CLIPBOARD_IMAGE_MIMES.find((mime) => offered.has(mime)) ?? null;
 }
 
+/** An SVG document and nothing else: optional XML prolog, comments and doctype, then one `<svg>`. */
+const SVG_DOCUMENT = /^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>][\s\S]*<\/svg>\s*$/i;
+
+/**
+ * The SVG drawing a clipboard carries, or null.
+ *
+ * A drawing app (Affinity with "Copy items as SVG", Inkscape, Figma's Copy
+ * as SVG) puts the vectors beside a bitmap of them, as `image/svg+xml` or as
+ * the SVG's source in plain text. The bitmap is the lossy one, so the SVG
+ * wins whenever it is there. Plain text counts only when it is an SVG
+ * document from end to end: prose that mentions `<svg>` stays text.
+ *
+ * Args:
+ *     svgData: The clipboard's `image/svg+xml` entry, empty when absent.
+ *     text: The clipboard's plain text.
+ */
+export function clipboardSvgDocument(svgData: string, text: string): string | null {
+  if (/<svg[\s>]/i.test(svgData)) return svgData;
+
+  const trimmed = text.trim();
+  return SVG_DOCUMENT.test(trimmed) ? trimmed : null;
+}
+
+/** The name a pasted SVG drawing is imported under. */
+export const CLIPBOARD_SVG_NAME = 'Figure.svg';
+
 /** Where an image-only clipboard keeps its pixels when the pasteboard itself
  *  carries none: behind a URL to fetch, or inline in a `data:` URL. */
 export type ClipboardImageSource =

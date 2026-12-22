@@ -24,6 +24,7 @@ import {
 } from './textFormatting.js';
 import { showPasteThemeDialog } from './pasteThemeDialog.js';
 import { copyableSvg, copyImageSlide, imageHasDeckOnlyEdits, SVG_MIME } from '@shared/copyImage.js';
+import { CLIPBOARD_SVG_NAME, clipboardSvgDocument } from '@shared/clipboardImages.js';
 import {
   copyableVideo,
   videoHasDeckOnlyEdits,
@@ -426,6 +427,15 @@ export function bindEditorKeys(deps: ShellDeps, clipboard: ClipboardActions): vo
       void clipboard.pasteInAppClipboard();
       return;
     }
+    // A drawing app's copy carries the vectors beside a bitmap of them; take
+    // the vectors. Before the table check: SVG source is often tab-indented.
+    const svg = clipboardSvgDocument(event.clipboardData?.getData(SVG_MIME) ?? '', text);
+    if (svg) {
+      event.preventDefault();
+      void clipboard.pasteClipboardFiles?.([new File([svg], CLIPBOARD_SVG_NAME, { type: SVG_MIME })]);
+      return;
+    }
+
     if (/<table\b/i.test(html) || text.includes('\t')) {
       event.preventDefault();
       void clipboard.pasteClipboardData?.(html, text);
@@ -439,7 +449,12 @@ export function bindEditorKeys(deps: ShellDeps, clipboard: ClipboardActions): vo
       .filter((file): file is File => file !== null);
     if (files.length > 0) {
       event.preventDefault();
-      void clipboard.pasteClipboardFiles?.(files);
+      // The paste event shows a drawing app's copy as its bitmap alone; the
+      // async clipboard also sees the vectors beside it. The files were taken
+      // from the event above, so they outlive it as the fallback.
+      void readAsyncClipboardSvg().then((vectors) => clipboard.pasteClipboardFiles?.(
+        vectors ? [new File([vectors], CLIPBOARD_SVG_NAME, { type: SVG_MIME })] : files,
+      ));
       return;
     }
     // Nothing foreign we can use: this is Cmd+V after an in-app Cmd+C, whose
@@ -699,6 +714,29 @@ type ContextItems = Array<{
   /** Makes the row draggable out of the window: fills the drag as it starts. */
   drag?: (transfer: DataTransfer) => void;
 } | 'separator'>;
+
+/**
+ * The SVG beside a bitmap on the clipboard, read through the async Clipboard
+ * API, or null. Only where the browser reads that type (Chromium): elsewhere
+ * the call would cost a permission prompt for nothing. A refusal is not an
+ * error, since the bitmap is still a paste.
+ */
+async function readAsyncClipboardSvg(): Promise<string | null> {
+  if (typeof ClipboardItem === 'undefined' || !ClipboardItem.supports?.(SVG_MIME)) return null;
+  if (typeof navigator.clipboard?.read !== 'function') return null;
+
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      if (!item.types.includes(SVG_MIME)) continue;
+
+      return clipboardSvgDocument(await (await item.getType(SVG_MIME)).text(), '');
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
 
 export function makeContextActions(
   deps: ShellDeps,

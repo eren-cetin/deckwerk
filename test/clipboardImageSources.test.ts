@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bestClipboardImageMime,
+  clipboardSvgDocument,
   clipboardImageName,
   clipboardImageSource,
   dragImageSource,
@@ -156,5 +157,25 @@ describe('images dragged out of a web page', () => {
     expect(dragImageSource('', 'https://x.test/article', 'https://x.test/article')).toBeNull();
     expect(dragImageSource('<p>selected words</p>', '', 'selected words')).toBeNull();
     expect(dragImageSource('', '', '')).toBeNull();
+  });
+});
+
+describe('an SVG drawing on the clipboard', () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+
+  it('is taken from the image/svg+xml entry when a drawing app offers one', () => {
+    expect(clipboardSvgDocument(SVG, '')).toBe(SVG);
+  });
+
+  it('is taken from plain text that is an SVG document from end to end', () => {
+    const exported = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n${SVG}\n`;
+    expect(clipboardSvgDocument('', exported)).toBe(exported.trim());
+    expect(clipboardSvgDocument('', `\t${SVG}`)).toBe(SVG);
+  });
+
+  it('leaves text that only mentions SVG as text', () => {
+    expect(clipboardSvgDocument('', `Use ${SVG} here`)).toBeNull();
+    expect(clipboardSvgDocument('', 'a\tb')).toBeNull();
+    expect(clipboardSvgDocument('', '')).toBeNull();
   });
 });
