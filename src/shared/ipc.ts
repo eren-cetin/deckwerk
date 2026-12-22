@@ -36,6 +36,8 @@ export const IPC = {
   clipboardWriteImage: 'clipboard:writeImage',
   /** Editor → main: put the selected video's file on the OS clipboard. */
   clipboardWriteVideo: 'clipboard:writeVideo',
+  /** Editor → main: the text of an SVG asset, for Copy as SVG. */
+  clipboardReadSvg: 'clipboard:readSvg',
   /** Capture page → main: the copy job it was opened for. */
   copyImageJob: 'clipboard:copyImageJob',
   /** Main → editor: Edit › Copy as Image was chosen from the menu. */

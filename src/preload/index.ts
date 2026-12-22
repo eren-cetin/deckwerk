@@ -4,7 +4,16 @@ import type { Deck } from '@shared/deck.js';
 import type { DeckHistoryDocument } from '@shared/deckHistory.js';
 import type { ClipboardReadResult, ClipboardWriteRequest } from '@shared/clipboard.js';
 import type { ClipboardImageSource } from '@shared/clipboardImages.js';
-import type { CopyImageJob, CopyImageRequest, CopyImageResult } from '@shared/copyImage.js';
+import {
+  SVG_MIME,
+  svgFileName,
+  type CopySvgRequest,
+  type CopySvgResult,
+  type CopyImageJob,
+  type CopyImageRequest,
+  type CopyImageResult,
+  type DesktopCopyImageResult,
+} from '@shared/copyImage.js';
 import type { CopyVideoRequest, CopyVideoResult } from '@shared/copyVideo.js';
 import { IPC, type TemplateCommand, type TemplateSaveResult, type TemplateSummary } from '@shared/ipc.js';
 import type { DeckTemplate } from '@shared/deckTemplates.js';
@@ -128,8 +137,33 @@ const api = {
   readClipboard: (): Promise<ClipboardReadResult | null> =>
     ipcRenderer.invoke(IPC.clipboardRead),
   /** A PNG of the selection for other apps; see shared/copyImage.ts. */
-  writeClipboardImage: (request: CopyImageRequest): Promise<CopyImageResult> =>
-    ipcRenderer.invoke(IPC.clipboardWriteImage, request),
+  writeClipboardImage: async (request: CopyImageRequest): Promise<CopyImageResult> => {
+    const { vector, ...result }: DesktopCopyImageResult = await ipcRenderer.invoke(IPC.clipboardWriteImage, request);
+    if (!vector) return result;
+
+    // Electron's clipboard writes one custom format at a time; the web
+    // clipboard takes the SVG and the PNG together. Main has already written
+    // the PNG, so a refusal here still leaves a picture to paste.
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        [SVG_MIME]: new Blob([vector.svg], { type: SVG_MIME }),
+        'image/png': new Blob([new Uint8Array(vector.png)], { type: 'image/png' }),
+      })]);
+      return { ...result, svg: true };
+    } catch (err) {
+      console.error('Copy as Image could not add the SVG:', err);
+      return result;
+    }
+  },
+  /** The SVG file alone, as vectors and as source text; see shared/copyImage.ts. */
+  writeClipboardSvg: async (request: CopySvgRequest): Promise<CopySvgResult> => {
+    const svg: string = await ipcRenderer.invoke(IPC.clipboardReadSvg, request);
+    await navigator.clipboard.write([new ClipboardItem({
+      [SVG_MIME]: new Blob([svg], { type: SVG_MIME }),
+      'text/plain': new Blob([svg], { type: 'text/plain' }),
+    })]);
+    return { name: svgFileName(request.src) };
+  },
   /** The video's file for other apps; see shared/copyVideo.ts. */
   writeClipboardVideo: (request: CopyVideoRequest): Promise<CopyVideoResult> =>
     ipcRenderer.invoke(IPC.clipboardWriteVideo, request),

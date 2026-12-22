@@ -1,4 +1,4 @@
-import type { Slide, SlideElement } from './deck.js';
+import type { ImageEl, Slide, SlideElement } from './deck.js';
 
 /**
  * Copy as Image: the selected objects on a transparent background, cropped
@@ -9,7 +9,16 @@ import type { Slide, SlideElement } from './deck.js';
  * clients find nothing they can paste. Electron cannot put that format and an
  * image on the pasteboard together (every write replaces the last), so the
  * picture is its own command.
+ *
+ * A selection that is one SVG picture also carries that picture's own file,
+ * as `image/svg+xml` beside the PNG, so a drawing app (Affinity, Inkscape,
+ * Illustrator) pastes editable vectors while every other app still finds the
+ * PNG. The SVG travels as it is on disk: crop, mask, border and effects
+ * belong to the deck's element and show only in the PNG.
  */
+
+/** The clipboard type a vector drawing app pastes as editable shapes. */
+export const SVG_MIME = 'image/svg+xml';
 
 /** Transparent margin left around the selection, in canvas px: room for shadows and strokes. */
 export const COPY_IMAGE_PADDING = 16;
@@ -24,6 +33,8 @@ export interface CopyImageRequest {
   /** The selection's slide, holding only the selected objects and no builds. */
   slide: Slide;
   canvas: { w: number; h: number };
+  /** Deck-relative path of the selection's SVG file, when it is one SVG picture. */
+  svgSrc?: string;
 }
 
 export interface Bounds {
@@ -49,6 +60,55 @@ export interface CopyImageResult {
    * cannot picture a PDF placed as an image or an embedded web page.
    */
   skipped?: number;
+  /** Whether the picture's SVG file went onto the clipboard beside the PNG. */
+  svg?: boolean;
+}
+
+/**
+ * What the desktop's main process hands back for the page to finish: the
+ * PNG is already on the pasteboard, and the page rewrites it together with
+ * the SVG, which only the web clipboard can put there side by side.
+ */
+export interface DesktopCopyImageResult extends CopyImageResult {
+  vector?: { png: Uint8Array; svg: string };
+}
+
+/**
+ * Copy as SVG: the SVG file alone, with no PNG beside it. Some drawing apps
+ * (Affinity) paste the bitmap whenever one is offered, so this command
+ * offers none: the file goes as `image/svg+xml` and as its source text,
+ * which is what apps that paste SVG code read.
+ */
+export interface CopySvgRequest {
+  /** Deck-relative path of the SVG file. */
+  src: string;
+}
+
+export interface CopySvgResult {
+  /** The file's name, for the status line. */
+  name: string;
+}
+
+/** The name an SVG's file goes by outside the deck. */
+export function svgFileName(src: string): string {
+  return src.split(/[\\/]/).pop() || 'picture.svg';
+}
+
+/** The picture whose SVG file a Copy as Image carries: the selection when it is exactly one SVG image. */
+export function copyableSvg(selected: readonly SlideElement[]): ImageEl | null {
+  const only = selected.length === 1 ? selected[0] : null;
+  return only?.type === 'image' && /\.svg$/i.test(only.src) ? only : null;
+}
+
+/** Whether the deck shows `image` differently from how its file looks on its own. */
+export function imageHasDeckOnlyEdits(image: ImageEl): boolean {
+  return image.sourceBox !== null
+    || image.maskShape === 'circle'
+    || (image.effects?.length ?? 0) > 0
+    || (image.borderWidth ?? 0) > 0
+    || (image.borderRadius ?? 0) > 0
+    || image.rot !== 0
+    || image.opacity !== 1;
 }
 
 /**

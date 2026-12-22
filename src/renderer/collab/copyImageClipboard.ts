@@ -1,6 +1,10 @@
 import {
   copyImageScale,
   selectionBounds,
+  SVG_MIME,
+  svgFileName,
+  type CopySvgRequest,
+  type CopySvgResult,
   type CopyImageJob,
   type CopyImageRequest,
   type CopyImageResult,
@@ -26,6 +30,18 @@ export function canWriteClipboardImage(): boolean {
   return window.isSecureContext
     && typeof ClipboardItem !== 'undefined'
     && typeof navigator.clipboard?.write === 'function';
+}
+
+/** Whether this browser's clipboard takes an SVG beside the PNG (Chromium does). */
+function canWriteClipboardSvg(): boolean {
+  return typeof ClipboardItem.supports === 'function' && ClipboardItem.supports(SVG_MIME);
+}
+
+/** The SVG file behind `src`, as the clipboard carries it. */
+async function fetchSvg(url: string): Promise<Blob> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`The SVG file could not be read (${response.status})`);
+  return new Blob([await response.arrayBuffer()], { type: SVG_MIME });
 }
 
 interface CopyImageDeps {
@@ -72,7 +88,8 @@ async function renderInFrame(job: CopyImageJob, deps: CopyImageDeps): Promise<Ra
 }
 
 /**
- * Put a PNG of `request`'s objects on the clipboard. Must be called from
+ * Put a PNG of `request`'s objects on the clipboard, with the SVG file
+ * beside it when the request names one and the browser can carry it. Must be called from
  * the user's key press or click, before anything is awaited.
  */
 export function writeClipboardImage(request: CopyImageRequest, deps: CopyImageDeps): Promise<CopyImageResult> {
@@ -83,14 +100,39 @@ export function writeClipboardImage(request: CopyImageRequest, deps: CopyImageDe
   const width = Math.round(bounds.w * scale);
   const height = Math.round(bounds.h * scale);
   const rendered = renderInFrame({ ...request, bounds, scale }, deps);
-  const written = navigator.clipboard.write([
-    new ClipboardItem({ 'image/png': rendered.then((page) => page.blob) }),
-  ]);
+  const formats: Record<string, Promise<Blob>> = { 'image/png': rendered.then((page) => page.blob) };
+  const svg = request.svgSrc !== undefined && canWriteClipboardSvg();
+  if (svg) formats[SVG_MIME] = fetchSvg(deps.assetUrl(request.svgSrc!));
+
+  const written = navigator.clipboard.write([new ClipboardItem(formats)]);
   // A failed drawing also fails the write; report the drawing's reason.
   written.catch(() => {});
   return (async () => {
     const { skipped } = await rendered;
     await written;
-    return { width, height, skipped };
+    return { width, height, skipped, svg };
   })();
+}
+
+/**
+ * Put the SVG file behind `request` on the clipboard with no picture beside
+ * it: as `image/svg+xml` where the browser carries that type, and always as
+ * its source text. Must be called from the user's key press or click.
+ */
+export async function writeClipboardSvg(
+  request: CopySvgRequest,
+  deps: Pick<CopyImageDeps, 'assetUrl'>,
+): Promise<CopySvgResult> {
+  const file = fetchSvg(deps.assetUrl(request.src));
+  const formats: Record<string, Promise<Blob>> = {
+    'text/plain': file.then(async (blob) => new Blob([await blob.text()], { type: 'text/plain' })),
+  };
+  if (canWriteClipboardSvg()) formats[SVG_MIME] = file;
+
+  const written = navigator.clipboard.write([new ClipboardItem(formats)]);
+  // A file that cannot be read also fails the write; report the file's reason.
+  written.catch(() => {});
+  await file;
+  await written;
+  return { name: svgFileName(request.src) };
 }

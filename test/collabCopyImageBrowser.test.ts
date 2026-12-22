@@ -20,6 +20,9 @@ const SHIFT = 8;
 const S = COPY_IMAGE_SCALE;
 const PAD = COPY_IMAGE_PADDING;
 
+const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+  + '<circle id="dot" cx="50" cy="50" r="40" fill="#00ff00"/></svg>';
+
 const MP4 = join(process.cwd(), 'decks', 'demo-deck', 'assets', 'testclip.mp4');
 
 const rect = (id: string, x: number, y: number, w: number, h: number, fill: string): SlideElement => ({
@@ -50,6 +53,10 @@ function fixtureDeck(): Deck {
       id: 'handout', type: 'image', x: 1000, y: 700, w: 300, h: 300, rot: 0, z: 103, opacity: 1,
       class: [], style: {}, src: 'assets/handout.pdf', fit: 'contain', alt: 'Handout', sourceBox: null,
     },
+    {
+      id: 'logo', type: 'image', x: 1400, y: 100, w: 200, h: 200, rot: 0, z: 104, opacity: 1,
+      class: [], style: {}, src: 'assets/logo.svg', fit: 'contain', alt: 'Logo', sourceBox: null,
+    },
   );
   return deck;
 }
@@ -65,6 +72,7 @@ beforeAll(async () => {
       'assets/testclip.mp4': await readFile(MP4),
       // Never drawn: the picture leaves PDF pages out whatever they hold.
       'assets/handout.pdf': '%PDF-1.4\n%%EOF\n',
+      'assets/logo.svg': LOGO_SVG,
     },
   }], {
     userName: 'Copy Image',
@@ -169,6 +177,44 @@ describe.skipIf(!electronBinary)('Copy as Image in the browser editor', () => {
     expect(besides[3]).toBe(0);
     // Nothing of the copy is left in the page.
     expect(await cdp().evaluate<number>(`document.querySelectorAll('iframe[aria-hidden="true"]').length`)).toBe(0);
+  }, 60_000);
+
+  it('carries an SVG picture as its own vectors, beside the PNG', async () => {
+    await clearClipboard();
+    await select('logo');
+    await cdp().chord('C', 'KeyC', 67, MOD | SHIFT);
+    const side = (200 + 2 * PAD) * S;
+    await eventually(status, 'the copy never reported',
+      (text) => text.includes(`Copied the SVG, with a ${side} × ${side} px image for apps that cannot take one.`));
+
+    const svg = await cdp().evaluate<string | null>(`(async () => {
+      const items = await navigator.clipboard.read();
+      const item = items.find((candidate) => candidate.types.includes('image/svg+xml'));
+      return item ? (await item.getType('image/svg+xml')).text() : null;
+    })()`);
+    // Still shapes a drawing app can edit, not a picture of them.
+    expect(svg).toContain('<circle');
+    expect(svg).toContain('#00ff00');
+    const picture = await readPicture([[side / 2, side / 2]]);
+    expect(picture).toMatchObject({ width: side, height: side });
+    expect(picture!.rgba[0]).toEqual([0, 255, 0, 255]);
+  }, 60_000);
+
+  it('copies an SVG picture alone from the context menu, with no PNG for an app to prefer', async () => {
+    await clearClipboard();
+    await cdp().rightClick(ON_CANVAS('logo'), 'SVG context menu');
+    await cdp().clickByText('#ctx-menu button', 'Copy as SVG');
+    await eventually(status, 'the copy never reported',
+      (text) => text.includes('Copied logo.svg as an SVG; paste it into a drawing app.'));
+
+    const copied = await cdp().evaluate<{ types: string[]; text: string }>(`(async () => {
+      const [item] = await navigator.clipboard.read();
+      return { types: [...item.types], text: await (await item.getType('text/plain')).text() };
+    })()`);
+    expect(copied.types).toContain('image/svg+xml');
+    expect(copied.types).not.toContain('image/png');
+    // The source text is the file itself, byte for byte.
+    expect(copied.text).toBe(LOGO_SVG);
   }, 60_000);
 
   it('pictures a video frame from the context menu', async () => {

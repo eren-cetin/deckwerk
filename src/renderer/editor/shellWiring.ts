@@ -23,7 +23,7 @@ import {
   type TextFormat,
 } from './textFormatting.js';
 import { showPasteThemeDialog } from './pasteThemeDialog.js';
-import { copyImageSlide } from '@shared/copyImage.js';
+import { copyableSvg, copyImageSlide, imageHasDeckOnlyEdits, SVG_MIME } from '@shared/copyImage.js';
 import {
   copyableVideo,
   videoHasDeckOnlyEdits,
@@ -171,6 +171,8 @@ export interface ClipboardActions {
   pasteInAppClipboard?: () => Promise<void>;
   /** A picture of the selection on the OS clipboard, for other apps; absent where it cannot be written. */
   copyAsImage?: () => Promise<void>;
+  /** Present where the client can put an SVG file on the clipboard by itself. */
+  copyAsSvg?: () => Promise<void>;
   /** The selected video's file on the OS clipboard, for other apps; desktop only. */
   copyAsVideo?: () => Promise<void>;
   /** The selected video's file as a download: the browser's stand-in for `copyAsVideo`. */
@@ -246,21 +248,52 @@ export function createClipboardActions(deps: ShellDeps): ClipboardActions {
     }
     const n = selected.length;
     const noun = `${n} object${n > 1 ? 's' : ''}`;
+    const vector = copyableSvg(selected);
     const copy = () => writeImage({
       slide: copyImageSlide(slide, selected),
       canvas: store.get().deck.canvas,
+      ...(vector ? { svgSrc: vector.src } : {}),
     });
     try {
-      const { width, height, skipped = 0 } = deps.runOperation
+      const { width, height, skipped = 0, svg = false } = deps.runOperation
         ? await deps.runOperation(`Rendering ${noun} as an image`, copy)
         : await copy();
       const left = skipped > 0
         ? ` ${skipped} ${skipped > 1 ? 'parts' : 'part'} (PDF or web page) could not be drawn and ${skipped > 1 ? 'were' : 'was'} left out.`
         : '';
+      if (svg && vector) {
+        const asFiled = imageHasDeckOnlyEdits(vector)
+          ? ' The SVG is the whole file: crop, mask, border and effects show only in the PNG.'
+          : '';
+        setStatusMessage(`Copied the SVG, with a ${width} × ${height} px image for apps that cannot take one.${asFiled}`);
+        return;
+      }
+
       setStatusMessage(`Copied ${noun} as a ${width} × ${height} px image.${left}`);
     } catch (err) {
       console.error('Copy as Image failed:', err);
       setStatusMessage(`Could not copy as an image: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  const writeSvg = (window.api as Partial<Window['api']>).writeClipboardSvg;
+  const copyAsSvg = writeSvg && (async () => {
+    const vector = copyableSvg(store.selectedElements());
+    if (!vector) {
+      setStatusMessage('Select a single SVG picture first.');
+      return;
+    }
+
+    const copy = () => writeSvg({ src: vector.src });
+    try {
+      const { name } = deps.runOperation ? await deps.runOperation('Copying the SVG file', copy) : await copy();
+      const asFiled = imageHasDeckOnlyEdits(vector)
+        ? ' It is the whole file: crop, mask, border and effects stay in DeckWerk.'
+        : '';
+      setStatusMessage(`Copied ${name} as an SVG; paste it into a drawing app.${asFiled}`);
+    } catch (err) {
+      console.error('Copy as SVG failed:', err);
+      setStatusMessage(`Could not copy the SVG: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
@@ -332,6 +365,7 @@ export function createClipboardActions(deps: ShellDeps): ClipboardActions {
     pasteClipboardFiles,
     pasteInAppClipboard: pasteInApp,
     copyAsImage,
+    copyAsSvg,
     copyAsVideo,
     downloadVideo,
     videoDrag: videoDrag || undefined,
@@ -682,6 +716,11 @@ export function makeContextActions(
       if (clipboard.copyAsImage) {
         const copyAsImage = clipboard.copyAsImage;
         items.push({ label: 'Copy as Image', action: () => void copyAsImage() });
+      }
+
+      if (clipboard.copyAsSvg && copyableSvg(store.selectedElements())) {
+        const copyAsSvg = clipboard.copyAsSvg;
+        items.push({ label: 'Copy as SVG', action: () => void copyAsSvg() });
       }
 
       if (copyableVideo(store.selectedElements())) {

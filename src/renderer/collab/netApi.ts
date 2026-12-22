@@ -4,7 +4,7 @@ import type {
   AssetImportProgress, ImportedAsset, MediaInfo, TemplateSaveResult, TemplateSummary,
 } from '@shared/ipc.js';
 import { clipboardImageName, type ClipboardImageSource } from '@shared/clipboardImages.js';
-import type { CopyImageRequest, CopyImageResult } from '@shared/copyImage.js';
+import type { CopyImageRequest, CopyImageResult, CopySvgRequest, CopySvgResult } from '@shared/copyImage.js';
 import {
   downloadUrlDragData,
   videoFileName,
@@ -12,7 +12,7 @@ import {
   type CopyVideoRequest,
   type CopyVideoResult,
 } from '@shared/copyVideo.js';
-import { canWriteClipboardImage, writeClipboardImage } from './copyImageClipboard.js';
+import { canWriteClipboardImage, writeClipboardImage, writeClipboardSvg } from './copyImageClipboard.js';
 
 /**
  * The browser collab client's stand-in for the Electron preload bridge.
@@ -151,6 +151,10 @@ export function installNetApi(options: NetApiOptions): void {
     writeClipboardImage: canWriteClipboardImage()
       ? (request: CopyImageRequest): Promise<CopyImageResult> =>
         writeClipboardImage(request, { assetUrl: api.assetUrl, loadTheme: api.loadTheme })
+      : undefined,
+    // Copy as SVG: the file alone, for drawing apps that would take the PNG.
+    writeClipboardSvg: canWriteClipboardImage()
+      ? (request: CopySvgRequest): Promise<CopySvgResult> => writeClipboardSvg(request, { assetUrl: api.assetUrl })
       : undefined,
 
     // The browser's stand-in for Copy as Video: no browser lets a page put a

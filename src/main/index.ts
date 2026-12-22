@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, watch } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
@@ -23,9 +23,11 @@ import type { ClipboardImageSource } from '@shared/clipboardImages.js';
 import {
   copyImageScale,
   selectionBounds,
+  svgFileName,
   type CopyImageJob,
+  type CopySvgRequest,
   type CopyImageRequest,
-  type CopyImageResult,
+  type DesktopCopyImageResult,
 } from '@shared/copyImage.js';
 import { videoFileName, type CopyVideoRequest, type CopyVideoResult } from '@shared/copyVideo.js';
 import { writeFileToClipboard } from './fileClipboard.js';
@@ -1017,7 +1019,7 @@ function registerHandlers(): void {
   // what other apps paste. See shared/copyImage.ts.
   const copyImageJobs = new Map<string, CopyImageJob>();
   ipcMain.handle(IPC.copyImageJob, (_event, jobId: string): CopyImageJob | null => copyImageJobs.get(jobId) ?? null);
-  ipcMain.handle(IPC.clipboardWriteImage, async (event, request: CopyImageRequest): Promise<CopyImageResult> => {
+  ipcMain.handle(IPC.clipboardWriteImage, async (event, request: CopyImageRequest): Promise<DesktopCopyImageResult> => {
     const owner = requireOwner(event);
     const bounds = selectionBounds(request.slide.elements, request.canvas);
     // The window renders at the display's scale factor, so lay the page out
@@ -1052,11 +1054,38 @@ function registerHandlers(): void {
       const image = await win.webContents.capturePage({ x: 0, y: 0, width, height });
       if (image.isEmpty()) throw new Error('The picture came out empty');
       clipboard.writeImage(image);
-      return image.getSize();
+      return { ...image.getSize(), vector: await copyImageVector(event, request, image) };
     } finally {
       copyImageJobs.delete(jobId);
       if (!win.isDestroyed()) win.destroy();
     }
+  });
+
+  // The SVG file behind a Copy as Image of one SVG picture, with the PNG the
+  // page puts beside it. Absent when the request names none or it cannot be
+  // read: the PNG alone is still a complete copy.
+  async function copyImageVector(
+    event: Electron.IpcMainInvokeEvent,
+    request: CopyImageRequest,
+    image: Electron.NativeImage,
+  ): Promise<DesktopCopyImageResult['vector']> {
+    if (!request.svgSrc || !/\.svg$/i.test(request.svgSrc)) return undefined;
+
+    try {
+      const svg = await readFile(resolveAsset(requireSession(event).dir, request.svgSrc), 'utf8');
+      return { png: image.toPNG(), svg };
+    } catch (err) {
+      console.error('Copy as Image could not read the SVG:', err);
+      return undefined;
+    }
+  }
+
+  // Copy as SVG: the page writes the clipboard (see the preload); this only
+  // reads the file for it.
+  ipcMain.handle(IPC.clipboardReadSvg, async (event, request: CopySvgRequest): Promise<string> => {
+    if (!/\.svg$/i.test(request.src)) throw new Error(`${svgFileName(request.src)} is not an SVG file`);
+
+    return readFile(resolveAsset(requireSession(event).dir, request.src), 'utf8');
   });
 
   // Copy as Video: the video's own file, as a file manager would copy it.

@@ -4,7 +4,9 @@ import {
   COPY_IMAGE_MAX_SIDE,
   COPY_IMAGE_PADDING,
   COPY_IMAGE_SCALE,
+  copyableSvg,
   copyImageScale,
+  imageHasDeckOnlyEdits,
   selectionBounds,
 } from '../src/shared/copyImage.js';
 
@@ -38,5 +40,29 @@ describe('Copy as Image bounds', () => {
     expect(copyImageScale({ x: 0, y: 0, w: 1920, h: 1080 })).toBe(COPY_IMAGE_SCALE);
     // A 4K canvas would make a 11520 px picture.
     expect(copyImageScale({ x: 0, y: 0, w: 3840, h: 2160 }) * 3840).toBeCloseTo(COPY_IMAGE_MAX_SIDE);
+  });
+});
+
+describe('Copy as Image of an SVG picture', () => {
+  const picture = (src: string, extra: Partial<Extract<SlideElement, { type: 'image' }>> = {}): SlideElement => ({
+    id: src, type: 'image', x: 0, y: 0, w: 100, h: 100, rot: 0, z: 1, opacity: 1,
+    class: [], style: {}, src, fit: 'contain', alt: '', sourceBox: null, ...extra,
+  });
+
+  it('carries the file only when the selection is exactly one SVG image', () => {
+    expect(copyableSvg([picture('assets/logo.SVG')])?.src).toBe('assets/logo.SVG');
+    expect(copyableSvg([picture('assets/photo.png')])).toBeNull();
+    expect(copyableSvg([picture('assets/a.svg'), picture('assets/b.svg')])).toBeNull();
+    expect(copyableSvg([box(0, 0, 10, 10)])).toBeNull();
+    expect(copyableSvg([])).toBeNull();
+  });
+
+  it('knows when the deck shows the picture differently from its file', () => {
+    const plain = copyableSvg([picture('assets/a.svg')])!;
+    const cropped = copyableSvg([picture('assets/a.svg', { sourceBox: { x: -10, y: 0, w: 200, h: 100 } })])!;
+    const turned = copyableSvg([picture('assets/a.svg', { rot: 30 })])!;
+    expect(imageHasDeckOnlyEdits(plain)).toBe(false);
+    expect(imageHasDeckOnlyEdits(cropped)).toBe(true);
+    expect(imageHasDeckOnlyEdits(turned)).toBe(true);
   });
 });
