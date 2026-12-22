@@ -9,6 +9,7 @@ import { serializeSpeakerNotes, SPEAKER_NOTES_FILE } from '@shared/speakerNotes.
 import { isWebSafeCodec, probeMedia, transcodeToH264, videoCodec } from './ffmpeg.js';
 import { needsFastStart, writeFastStart } from './mp4FastStart.js';
 import { convertHeicToPng } from './heic.js';
+import { svgIntrinsicSize } from '@shared/svgSize.js';
 
 /**
  * Reading and writing deck folders.
@@ -291,12 +292,16 @@ export async function importAsset(
   const finalPath = join(assetsDir, finalName);
 
   const info = await probeMedia(finalPath);
+  // ffprobe answers 0 × 0 for an SVG; its size is stated in the file itself.
+  const stated = ext === '.svg' ? svgIntrinsicSize(await readFile(finalPath, 'utf8')) : null;
   const fallback = ext === '.pdf' ? { width: 1400, height: 1000 } : { width: null, height: null };
+  // A size of zero is no size: callers place the picture by it.
+  const measured = (value: number | null): number | null => (value !== null && value > 0 ? value : null);
   return {
     src: `${ASSETS_DIR}/${finalName}`,
     kind,
-    width: info.width ?? fallback.width,
-    height: info.height ?? fallback.height,
+    width: stated?.width ?? measured(info.width) ?? fallback.width,
+    height: stated?.height ?? measured(info.height) ?? fallback.height,
     duration: info.duration,
   };
 }
