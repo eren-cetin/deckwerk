@@ -34,11 +34,13 @@ describe('the per-deck agent brief', () => {
     expect(text).toContain('drafts/slide.html');
     expect(text).toContain('slide-agent apply . --html drafts/slide.html --after 8');
     expect(text).toContain('## 4. Check and iterate');
+    // Regenerating a figure discards the grouping its owner made elsewhere.
+    expect(text).toContain('never regenerate it');
     // Plots are the one feature the brief spells out: without the fields in
     // front of it an agent draws a chart as a picture.
     expect(text).toContain('## Plots');
     expect(text).toContain('slide-agent plot --help');
-    expect(text.split('\n').length).toBeLessThan(115);
+    expect(text.split('\n').length).toBeLessThan(125);
     expect(text).not.toContain('{{LAUNCHER_HINT}}');
     expect(text).not.toContain('{{PLOT_SECTION}}');
   });

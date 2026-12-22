@@ -52,8 +52,13 @@ Figures you generate yourself (diagrams, schematics, charts from a script)
 are SVG files, never PNG: they stay sharp and the user can copy them out and
 edit them. Group the parts of a figure in `<g>` elements with a descriptive
 `id` (a panel, a legend, a box with its label), so a drawing app shows them
-as named layers. Raster files are only for photographs, screenshots and figures
-taken from elsewhere.
+as named layers. Keep text as `<text>`, never outlines. Raster files are only
+for photographs, screenshots and figures taken from elsewhere.
+**To change a figure already on a slide, edit the SVG its `<img src>` names;
+never regenerate it.** The user may have regrouped it in a drawing app. Find
+parts by their text, change only what was asked, and keep the groups, positions,
+colours and fonts (use an XML parser that preserves namespaces). Import the
+result with `slide-agent asset import` and point `src` at the new name.
 Iterate in a browser, e.g. `chromium --headless --screenshot=/tmp/s.png
 --window-size=1920,1080 drafts/slide.html`. Nothing here involves DeckWerk.
 

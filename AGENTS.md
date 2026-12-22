@@ -446,8 +446,8 @@ as SVG and edit it in a drawing app; a PNG can do neither.
 
 - Do not render a figure to PNG, JPEG or WebP, and do not rasterise a vector
   you already have. In matplotlib: `plt.savefig("fig.svg")`.
-- **Keep the file self-contained and plain**: real shapes and `<text>`, no
-  embedded bitmaps, scripts or links to outside files.
+- **Keep the file self-contained and plain**: real shapes and `<text>` (never
+  outlined text), no embedded bitmaps, scripts or links to outside files.
 - **Group what belongs together** in `<g>` elements with a descriptive `id`,
   one per panel, axis, legend, series, or box with its label
   (`<g id="legend">`, `<g id="encoder-block">`), nested where the figure is. A
@@ -459,6 +459,21 @@ as SVG and edit it in a drawing app; a PNG can do neither.
 - This rule is about figures that are a single picture. A chart of data is
   better as a plot element, and a diagram whose boxes should stay individually
   editable as divs and one-primitive SVGs.
+
+**To change a figure already on a slide, edit its SVG; never regenerate it.**
+The user may have regrouped or restyled it in a drawing app, and a fresh
+drawing throws that work away.
+
+- Open the file its `<img src>` names before deciding anything. The alt text
+  does not tell you whether it is a vector: a pasted SVG can be labelled
+  "Pasted screenshot".
+- Find parts by their text, change only what was asked, and keep the groups,
+  positions, colours and fonts.
+- Edit with an XML parser that preserves namespaces, including the drawing
+  app's own.
+- Import the result with `asset import`, point `src` at the new name, and
+  leave the picture's box as it was.
+- Tell the user which parts you changed.
 
 **Import media with `asset import`**, not by copying files yourself:
 
