@@ -3549,6 +3549,12 @@ button.morph-object-hit.selected-source:hover:not(:disabled) {
 
 .agent-chat-connect-copy { flex: none; align-self: center; }
 
+.agent-chat-connect p.agent-chat-connect-step {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .agent-chat-connect-alt {
   display: flex;
   align-items: center;

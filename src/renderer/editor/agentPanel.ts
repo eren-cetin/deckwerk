@@ -1,4 +1,5 @@
 import type { AgentPanelState } from '@shared/ipc.js';
+import type { ConnectInstructions, ConnectStep } from '@shared/agentConnectCommand.js';
 import { makePanelResizable } from './panelResize.js';
 
 export interface AgentPanelApi {
@@ -10,7 +11,11 @@ export interface AgentPanelOptions {
   /** Hosted decks report a connected mirror here. A local deck needs no transport. */
   api?: AgentPanelApi;
   currentDeckPath: () => string | null;
-  connectCommand: string;
+  /**
+   * What to run: one command, or the routes into a hosted session, of which
+   * the ssh socket is shown first.
+   */
+  connectCommand: string | ConnectInstructions;
   mode?: 'local' | 'hosted';
   onClose?: () => void;
   title?: string;
@@ -23,9 +28,8 @@ export class AgentPanel {
   private readonly options: AgentPanelOptions;
   private readonly status: HTMLElement;
   private readonly connect: HTMLElement;
-  private readonly connectCode: HTMLElement;
   private readonly connectLead: HTMLElement;
-  private connectCommand: string;
+  private readonly renderConnect: (command: string | ConnectInstructions) => void;
   private readonly messages: HTMLElement;
   private readonly error: HTMLElement;
   private readonly scratchpadBar: HTMLElement;
@@ -49,7 +53,6 @@ export class AgentPanel {
 
   constructor(options: AgentPanelOptions) {
     this.options = options;
-    this.connectCommand = options.connectCommand;
     const panel = document.createElement('aside');
     panel.id = 'agent-chat-panel';
     panel.className = 'agent-chat-panel';
@@ -79,14 +82,10 @@ export class AgentPanel {
     if (options.onClose) actions.append(smallButton('End session', options.onClose));
     header.append(titleWrap, actions);
 
-    const connect = connectCard(
-      options.connectCommand,
-      () => this.connectCommand,
-      options.mode ?? 'hosted',
-    );
+    const connect = connectCard(options.connectCommand, options.mode ?? 'hosted');
     this.connect = connect.card;
-    this.connectCode = connect.code;
     this.connectLead = connect.lead;
+    this.renderConnect = connect.render;
     this.scratchpadBar = document.createElement('div');
     this.scratchpadBar.className = 'agent-chat-scratchpad-bar';
     this.scratchpadBar.hidden = true;
@@ -150,10 +149,8 @@ export class AgentPanel {
   }
 
   toggle(): void { this.element.hidden ? this.show() : this.hide(); }
-  setConnectCommand(command: string): void {
-    this.connectCommand = command;
-    this.connectCode.textContent = command;
-    this.connectCode.title = command;
+  setConnectCommand(command: string | ConnectInstructions): void {
+    this.renderConnect(command);
   }
   show(): void {
     this.element.hidden = false;
@@ -187,6 +184,10 @@ export class AgentPanel {
     // connects any number of further agents.
     this.connectLead.textContent = state.connection === 'ready'
       ? 'Connect another agent with this command:' : 'Run this command:';
+    if (this.connect.querySelector('.agent-chat-connect-step')) {
+      this.connectLead.textContent = state.connection === 'ready'
+        ? 'Connect another agent the same way:' : 'Connect your agent:';
+    }
     this.error.hidden = !state.error;
     this.error.textContent = state.error ?? '';
     this.renderMessages();
@@ -271,29 +272,70 @@ export class AgentPanel {
 }
 
 function connectCard(
-  command: string,
-  currentCommand: () => string,
+  initial: string | ConnectInstructions,
   mode: 'local' | 'hosted',
-): { card: HTMLElement; code: HTMLElement; lead: HTMLElement } {
+): { card: HTMLElement; lead: HTMLElement; render: (command: string | ConnectInstructions) => void } {
   const card = document.createElement('div');
   card.className = 'agent-chat-connect';
   const lead = document.createElement('p');
   lead.textContent = mode === 'local'
     ? 'Open your agent here:'
     : 'Run this command:';
+  const body = document.createElement('div');
+  card.append(lead, body);
+
+  // The route stays chosen while the commands under it change (a deck rename).
+  let direct = false;
+  const render = (command: string | ConnectInstructions): void => {
+    body.replaceChildren();
+    if (typeof command === 'string') {
+      body.append(commandRow(command));
+      return;
+    }
+
+    const steps = direct || !command.socket ? command.direct : command.socket;
+    for (const step of steps) body.append(...stepRows(step));
+    if (!command.socket) return;
+    const alt = document.createElement('div');
+    alt.className = 'agent-chat-connect-alt';
+    const note = document.createElement('span');
+    note.textContent = direct
+      ? 'A forwarded port on a shared machine is open to every user there.'
+      : 'Reaches the server through an ssh socket only you can open.';
+    alt.append(note, smallButton(direct ? 'Use the ssh socket' : 'Connect directly instead', () => {
+      direct = !direct;
+      render(command);
+    }));
+    body.append(alt);
+  };
+  render(initial);
+  return { card, lead, render };
+}
+
+function stepRows(step: ConnectStep): HTMLElement[] {
+  const lead = document.createElement('p');
+  lead.className = 'agent-chat-connect-step';
+  lead.textContent = step.lead;
+  if (!step.example) return [lead, commandRow(step.command)];
+  const example = document.createElement('p');
+  example.className = 'agent-chat-connect-step';
+  example.textContent = 'Example:';
+  return [lead, commandRow(step.command), example, commandRow(step.example)];
+}
+
+function commandRow(command: string): HTMLElement {
   const row = document.createElement('div');
   row.className = 'agent-chat-connect-row';
   const code = document.createElement('code');
   code.textContent = command;
   code.title = command;
-  const copy = smallButton('Copy', () => void copyToClipboard(currentCommand()).then(
+  const copy = smallButton('Copy', () => void copyToClipboard(command).then(
     () => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); },
     () => { copy.textContent = 'Select and copy'; },
   ));
   copy.classList.add('agent-chat-connect-copy');
   row.append(code, copy);
-  card.append(lead, row);
-  return { card, code, lead };
+  return row;
 }
 
 function smallButton(label: string, action: () => void): HTMLButtonElement {

@@ -59,6 +59,11 @@ import { createAgentPanelApi, type AgentPanelBrowserApi } from './agentPanelApi.
 import { openEndCollaborationPopover } from './endCollaborationPopover.js';
 import { decodeEditorView, restoreEditorView } from '@shared/editorView.js';
 import { AgentPanel } from '../editor/agentPanel.js';
+import {
+  connectInstructions,
+  type ConnectInstructions,
+  type TunnelDestination,
+} from '@shared/agentConnectCommand.js';
 import { startPresenting } from './presentOverlay.js';
 import { rangeForSlideSelection } from '@shared/presentationRange.js';
 import { setRenderInvariantChecks } from '../editor/renderInvariants.js';
@@ -144,6 +149,10 @@ interface ServerConfig {
   hosted: boolean;
   deckId: string | null;
   urls: string[];
+  /** The port the server listens on at its own machine; absent from older servers. */
+  localPort?: number | null;
+  /** Where the server was told its agents run; fills the tunnel command's example. */
+  tunnel?: TunnelDestination | null;
   agentPanel: null | {
     enabled: true;
     name: string;
@@ -555,21 +564,20 @@ canvas.onTextEditModeChange = (elementId) => {
  * over plain http on the LAN, so fall back to the legacy execCommand path.
  */
 /**
- * The one line a person runs to bring their own agent into this deck: fetch
- * the server's own bridge and run it with Node. The page's origin is the
- * address that reaches the server from their machine — the tailnet name they
- * opened, not a loopback the server prints.
+ * What a person runs to bring their own agent into this deck: fetch the
+ * server's own bridge and run it with Node, through an ssh socket by default.
+ * For the direct route the page's origin is the address that reaches the
+ * server from their machine — the tailnet name they opened, not a loopback
+ * the server prints.
  */
-function localAgentConnectCommand(deck: string, participantId: string): string {
-  return `curl -fsSL ${location.origin}/deckwerk-connect.mjs -o deckwerk-connect.mjs `
-    + `&& node deckwerk-connect.mjs '${localAgentSessionUrl(deck, participantId)}'`;
-}
-
-function localAgentSessionUrl(deck: string, participantId: string): string {
-  const session = new URL(location.origin);
-  session.searchParams.set('deck', deck);
-  session.searchParams.set('agent', participantId);
-  return session.href;
+function localAgentConnectCommand(deck: string, participantId: string): ConnectInstructions {
+  return connectInstructions({
+    origin: location.origin,
+    localPort: serverConfig.localPort ?? null,
+    tunnel: serverConfig.tunnel ?? null,
+    deckId: deck,
+    participantId,
+  });
 }
 
 async function copyText(text: string): Promise<void> {

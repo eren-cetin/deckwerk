@@ -1,3 +1,4 @@
+import { isTunnelDestination, type TunnelDestination } from '../shared/agentConnectCommand.js';
 import { renameRetiredFields } from '@shared/fieldAliases.js';
 import { spawn } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -264,6 +265,11 @@ export interface CollabServerOptions {
    * than CPU. An object configures the store (a test's own cache directory).
    */
   mediaRenditions?: boolean | RenditionOptions;
+  /**
+   * The machine this server's agents usually run on. Only ever shown: it
+   * fills the example under the Agent panel's tunnel command.
+   */
+  tunnelDestination?: TunnelDestination;
 }
 
 export interface RunningCollabServer {
@@ -1219,6 +1225,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
           mode: 'local',
         } : null,
         urls: boundPort === null ? [] : reachableUrls(host, boundPort),
+        // The near end of an agent's ssh tunnel; see shared/agentConnectCommand.ts.
+        localPort: boundPort,
+        tunnel: options.tunnelDestination && isTunnelDestination(options.tunnelDestination)
+          ? options.tunnelDestination : null,
       });
       return;
     }

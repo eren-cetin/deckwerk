@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { startCollabServer, defaultClientDir } from '../src/server/collabServer.js';
 import { LocalAgentRegistry } from '../src/server/localAgents.js';
+import { isTunnelDestination } from '../src/shared/agentConnectCommand.js';
 import { webExportUnavailableReason } from '../src/main/exportDeck.js';
 
 /**
@@ -39,19 +40,28 @@ let host = '0.0.0.0';
 let localAgentsEnabled = true;
 let agentName = 'Your agent';
 let accessAdmin: string | null = null;
+let tunnelHost: string | null = null;
+let tunnelHome: string | null = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--port') port = Number(args[++i]);
   else if (args[i] === '--host') host = args[++i];
   else if (args[i] === '--no-local-agents') localAgentsEnabled = false;
   else if (args[i] === '--agent-name') agentName = args[++i];
   else if (args[i] === '--access') accessAdmin = args[++i];
+  else if (args[i] === '--tunnel-host') tunnelHost = args[++i] ?? '';
+  else if (args[i] === '--tunnel-home') tunnelHome = args[++i] ?? '';
   else if (!args[i].startsWith('-') && !rootDir) rootDir = args[i];
 }
-if (!rootDir || Number.isNaN(port) || (accessAdmin !== null && !accessAdmin?.trim())) {
+// Both or neither: together they fill the example under the Agent panel's
+// tunnel command with the machine this server's agents run on.
+const tunnelDestination = tunnelHost !== null && tunnelHome !== null ? { host: tunnelHost, home: tunnelHome } : undefined;
+const badTunnel = (tunnelHost === null) !== (tunnelHome === null)
+  || (tunnelDestination !== undefined && !isTunnelDestination(tunnelDestination));
+if (!rootDir || Number.isNaN(port) || (accessAdmin !== null && !accessAdmin?.trim()) || badTunnel) {
   process.stderr.write(
     'usage: npm run collab -- <decksRootDir> [--port 5800] [--host 0.0.0.0] '
     + '[--no-local-agents] [--agent-name <name>] '
-    + '[--access <adminLogin>]\n',
+    + '[--access <adminLogin>] [--tunnel-host <ssh host> --tunnel-home <absolute home folder there>]\n',
   );
   process.exit(2);
 }
@@ -70,6 +80,7 @@ const server = await startCollabServer({
   port,
   host,
   localAgents,
+  tunnelDestination,
   accessControl: accessAdmin ? { admin: accessAdmin } : undefined,
 });
 

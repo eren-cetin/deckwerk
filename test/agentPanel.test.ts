@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { AgentPanel, type AgentPanelApi } from '../src/renderer/editor/agentPanel.js';
+import { connectInstructions } from '../src/shared/agentConnectCommand.js';
 import type { AgentPanelState } from '../src/shared/ipc.js';
 
 function state(overrides: Partial<AgentPanelState> = {}): AgentPanelState {
@@ -61,6 +62,41 @@ describe('filesystem agent panel', () => {
     expect(card.hidden).toBe(false);
     expect(card.textContent).toContain('Connect another agent');
     expect(card.querySelector('code')?.textContent).toBe('slide-agent connect session');
+  });
+
+  it('shows the ssh socket route first and the direct one on request', () => {
+    const transport = api(state());
+    const instructions = connectInstructions({
+      origin: 'http://localhost:5800', localPort: 5800, deckId: 'talk', participantId: 'participant-abc12345',
+    });
+    const panel = new AgentPanel({ api: transport, currentDeckPath: () => 'talk', connectCommand: instructions });
+    const card = panel.element.querySelector<HTMLElement>('.agent-chat-connect')!;
+    const commands = () => [...card.querySelectorAll('code')].map((code) => code.textContent);
+    // The tunnel command, its filled-in example straight beneath it, then the connect command.
+    const [tunnel, connect] = instructions.socket!;
+    const routeCommands = (steps: typeof instructions.socket) =>
+      steps!.flatMap((step) => (step.example ? [step.command, step.example] : [step.command]));
+    expect(commands()).toEqual([tunnel.command, tunnel.example, connect.command]);
+    const exampleLabel = [...card.querySelectorAll('p')].find((line) => line.textContent === 'Example:')!;
+    expect(exampleLabel.previousElementSibling?.querySelector('code')?.textContent).toBe(tunnel.command);
+    expect(exampleLabel.nextElementSibling?.querySelector('code')?.textContent).toBe(tunnel.example);
+    expect(card.textContent).toContain('ssh socket only you can open');
+
+    card.querySelector<HTMLButtonElement>('.agent-chat-connect-alt button')!.click();
+    expect(commands()).toEqual([instructions.direct[0].command]);
+    expect(card.textContent).toContain('open to every user there');
+
+    // The chosen route survives the commands changing under it (a deck rename).
+    const renamed = connectInstructions({
+      origin: 'http://localhost:5800', localPort: 5800, deckId: 'renamed', participantId: 'participant-abc12345',
+    });
+    panel.setConnectCommand(renamed);
+    expect(commands()).toEqual([renamed.direct[0].command]);
+    card.querySelector<HTMLButtonElement>('.agent-chat-connect-alt button')!.click();
+    expect(commands()).toEqual(routeCommands(renamed.socket));
+
+    transport.publish(state({ connection: 'ready', agentName: 'Codex' }));
+    expect(card.textContent).toContain('Connect another agent the same way');
   });
 
   it('shows bridge activity and opens the latest source/import scratchpad', () => {
